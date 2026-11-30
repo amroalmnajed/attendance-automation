@@ -12,7 +12,8 @@ Test counts are `pytest -q` totals.
 - `FreeAIProvider`: sends `model` in `/v1/ocr/` multipart form data and reads the stage-2 Gemini model from config instead of hard-coding it.
 
 ### Changed
-- **[UNVALIDATED]** Switched default OCR config in `config/attendance.yaml` to `provider: gemini`, `model: gemini-3.8-flash`, `gemini.temperature: null`, and `gemini.fallback_models: [gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite]` (no verified `eval/ocr/cases.yaml` labels yet; isolated commit for easy revert).
+- Validated and set default OCR config in `config/attendance.yaml` (`7` verified sheets / `114` rows): `provider: gemini`, `model: gemini-3.5-flash-lite`, `gemini.temperature: 0.0`, and `gemini.fallback_models: [gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash, gemini-3.1-flash-lite]` (`0` wrong auto-accepts, `0` API failures/503s, `~5.8s` median, `~35.1%` review rate).
+- Replaced unverified `3.8-flash` primary default (`504`/`503`/`429` failures on free tier) and `3.1-flash-lite` primary fallback (`2` wrong auto-accepts).
 
 ## Zoom Attendance Automation (new feature)
 
