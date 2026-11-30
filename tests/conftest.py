@@ -89,7 +89,7 @@ def _setup_ocr_corrections_table():
     """Ensure ocr_corrections table exists for tests that use OCR corrections."""
     from attendance import db
     from attendance.ocr_corrections import Base
-    
+
     engine = db.get_engine()
     Base.metadata.create_all(engine)
     try:
