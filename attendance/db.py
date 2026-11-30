@@ -32,16 +32,20 @@ from sqlalchemy import (
     Text,
     create_engine,
     event,
-    func,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
-    Session,
+    Session as SASession,
     mapped_column,
     relationship,
     sessionmaker,
 )
+
+from core.logger import get_logger
+from core.paths import data_path
+
+log = get_logger("db")
 
 
 class Base(DeclarativeBase):
@@ -293,16 +297,12 @@ def _get_default_db_path() -> Path:
             with config_path.open(encoding="utf-8") as f:
                 cfg = yaml.safe_load(f) or {}
                 db_path = cfg.get("attendance", {}).get("database", {}).get("path", "attendance.db")
-                db_path = Path(db_path)
-                if not db_path.is_absolute():
-                    db_path = repo_root / db_path
-                return db_path
-    except Exception:
-        pass
+                return data_path(db_path)
+    except Exception as exc:
+        log.debug("db_swallowed", extra={"error": str(exc)})
 
-    # Fallback to attendance.db in repo root
-    repo_root = Path(__file__).resolve().parents[1]
-    return repo_root / "attendance.db"
+    # Fallback to attendance.db in the data directory
+    return data_path("attendance.db")
 
 
 def init_db(db_path: str | Path | None = None, echo: bool = False) -> None:
@@ -316,7 +316,7 @@ def init_db(db_path: str | Path | None = None, echo: bool = False) -> None:
 
     if db_path is None:
         db_path = _get_default_db_path()
-    db_path = Path(db_path)
+    db_path = data_path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Dispose existing engine to prevent connection pool leaks
@@ -375,7 +375,7 @@ def drop_tables() -> None:
 # ── Helper functions ───────────────────────────────────────────────────────────
 
 def audit_log_action(
-    session: Session,
+    session: SASession,
     action: str,
     entity_type: str,
     entity_id: Optional[str] = None,
@@ -413,12 +413,12 @@ def audit_log_action(
     return log_entry
 
 
-def get_course_by_key(session: Session, course_key: str) -> Optional[Course]:
+def get_course_by_key(session: SASession, course_key: str) -> Optional[Course]:
     """Get a course by its key (e.g., 'crash', 'main')."""
     return session.query(Course).filter(Course.course_key == course_key, Course.is_active == True).first()
 
 
-def get_or_create_course(session: Session, course_key: str, name: str, sheet_id: str, tab: str, layout: str = "single") -> Course:
+def get_or_create_course(session: SASession, course_key: str, name: str, sheet_id: str, tab: str, layout: str = "single") -> Course:
     """Get an existing course or create a new one."""
     course = get_course_by_key(session, course_key)
     if course is None:
@@ -434,12 +434,12 @@ def get_or_create_course(session: Session, course_key: str, name: str, sheet_id:
     return course
 
 
-def get_user_by_telegram_id(session: Session, telegram_id: int) -> Optional[User]:
+def get_user_by_telegram_id(session: SASession, telegram_id: int) -> Optional[User]:
     """Get a user by Telegram ID."""
     return session.query(User).filter(User.telegram_id == telegram_id, User.is_active == True).first()
 
 
-def get_or_create_user(session: Session, username: str, telegram_id: Optional[int] = None, role: str = "viewer") -> User:
+def get_or_create_user(session: SASession, username: str, telegram_id: Optional[int] = None, role: str = "viewer") -> User:
     """Get an existing user or create a new one."""
     if telegram_id:
         user = get_user_by_telegram_id(session, telegram_id)

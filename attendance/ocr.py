@@ -5,19 +5,26 @@ Both FreeAIProvider and GeminiProvider satisfy it; any object with a
 compatible ``read`` method also satisfies it structurally (no inheritance
 required).
 
-FreeAIProvider uses the free.ai GOT-OCR 2.0 model (OpenAI-compatible API),
-optimised for Arabic handwriting.  GeminiProvider sends the preprocessed
-image to Gemini with a strict JSON-schema prompt.  Both return:
+FreeAIProvider uses the free.ai GOT-OCR 2.0 dedicated OCR endpoint
+(POST /v1/ocr/), which is optimised for Arabic handwriting and returns
+plain text.  That text is then structured into OcrRows by a text-only
+Gemini call (no image, so cheaper than a full Gemini image read).
+
+GeminiProvider sends the preprocessed image directly to Gemini with a
+strict JSON-schema prompt and returns structured OcrRows in one call.
+
+Both return:
   [{raw_name: str, status_mark: str | null, confidence: float}]
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
 from dataclasses import dataclass
 from typing import Optional, Protocol, runtime_checkable
+
+import requests as _requests
 
 
 from attendance import health
@@ -148,6 +155,39 @@ def _build_prompt(roster: Optional[list[str]]) -> str:
     )
 
 
+# Prompt for the text-only Gemini structuring call that follows a FreeAI plain-text OCR read.
+# This is cheaper than a full image read because Gemini only sees text, not pixels.
+_TEXT_STRUCTURE_PROMPT = """\
+You are parsing raw OCR text that was extracted from a handwritten attendance sheet photo
+for an IGCSE tutoring centre in Egypt.  The raw text below was read line-by-line from the
+sheet image.  Each line typically contains a student name and an attendance mark.
+
+Raw OCR text:
+{raw_text}
+
+Apply the same rules as if you had seen the image directly:
+1. Parse EACH line that contains a student name into a JSON object with:
+   - raw_name: the student name in Latin script (English letters).
+     * If already in English, write it exactly as read.
+     * If in Arabic characters, transliterate using Egyptian conventions:
+       محمد→Mohamed, أحمد→Ahmed, إياد→Eyad, يوسف→Youssef, ياسين→Yassin, يحيى→Yehia,
+       حمزة→Hamza, سهر→Sahar, علي→Ali, حسن→Hassan, عمر→Omar, عمرو→Amr,
+       عبدالرحمن→Abdelrahman, عبداللطيف→Abdel Latif, عبدالحميد→Abdel Hamid,
+       عبد المنعم→Abdelmoniem, محمود→Mahmoud, رامي→Ramy, مليجي→Meligy, جوهر→Gohar,
+       صلاح→Salah, مصطفى→Mostafa, علام→Allam, مريم→Mariam, معاذ→Moaz, فريدة→Farida,
+       تاليا→Talia, جنى→Jana, حبيبة→Habiba, هانيا→Hania
+   - status_mark: the attendance mark exactly as written ("P", "A", "L", "NC", "✓", "✗"),
+     or null if blank/unreadable.
+   - confidence: 0.0–1.0 for how certain you are of both name and mark.
+   - row_index: 1-based line number on the original sheet.
+   - bounding_box: null (not available from plain text).
+2. Skip headers and empty lines.
+3. If a name is unreadable set confidence below 0.5 and raw_name="[UNREADABLE]".
+
+Output ONLY a valid JSON array. No markdown, no explanation, no code fences.
+"""
+
+
 def _detect_mime(image_bytes: bytes) -> str:
     """Detect MIME type from magic bytes."""
     if image_bytes[:3] == b"\xff\xd8\xff":
@@ -229,9 +269,144 @@ def _parse_gemini_response(raw: str) -> list[OcrRow]:
 
 _TOKEN_LIMIT_KEYWORDS = ("token", "limit", "quota", "rate", "exceeded", "exhausted")
 
+_FREEAI_OCR_URL = "https://api.free.ai/v1/ocr/"
+
+# Default fallback order (kept unchanged here for backward compatibility; config overrides it).
+_DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+_DEFAULT_GEMINI_FALLBACKS = [
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.5-flash",
+]
+
+
+def _extract_usage_metadata(response, *, model: str, fallbacks: int = 0, calls: int = 1) -> dict:
+    """Extract token counts from a google-genai response's usage_metadata (best-effort)."""
+    um = getattr(response, "usage_metadata", None)
+    prompt_tok = int(getattr(um, "prompt_token_count", 0) or 0) if um is not None else 0
+    cand_tok = int(getattr(um, "candidates_token_count", 0) or 0) if um is not None else 0
+    thought_tok = int(getattr(um, "thoughts_token_count", 0) or 0) if um is not None else 0
+    total_tok = int(getattr(um, "total_token_count", 0) or 0) if um is not None else 0
+    if total_tok == 0:
+        total_tok = prompt_tok + cand_tok + thought_tok
+    return {
+        "model": model,
+        "prompt_tokens": prompt_tok,
+        "output_tokens": cand_tok,
+        "thoughts_tokens": thought_tok,
+        "total_tokens": total_tok,
+        "fallbacks": fallbacks,
+        "calls": calls,
+    }
+
+
+def _gemini_structure_ocr_text(
+    raw_text: str,
+    roster: Optional[list[str]],
+    model: str = _DEFAULT_GEMINI_MODEL,
+    timeout_ms: int = 60_000,
+    temperature: Optional[float] = 0.0,
+    thinking_level: Optional[str] = None,
+) -> list[OcrRow]:
+    """Structure plain OCR text into OcrRows via a text-only Gemini call.
+
+    This is cheaper than a full image read: Gemini only receives text,
+    not pixels.  Used as stage 2 of the two-stage FreeAI pipeline.
+
+    Raises :exc:`OcrUnavailableError` on API failure so the caller can
+    fall back to a full Gemini image read.
+    """
+    try:
+        from google import genai
+        from google.genai import types as gtypes
+    except ImportError as exc:
+        raise OcrUnavailableError(
+            "google-genai package not installed — cannot structure OCR text"
+        ) from exc
+
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    if not api_key:
+        raise OcrUnavailableError(
+            "GEMINI_API_KEY not set — cannot structure OCR text"
+        )
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options=gtypes.HttpOptions(timeout=timeout_ms),
+    )
+
+    prompt = _TEXT_STRUCTURE_PROMPT.format(raw_text=raw_text)
+    if roster:
+        roster_block = "\n".join(f"{i+1}. {name}" for i, name in enumerate(roster))
+        prompt += _ROSTER_MATCH_INSTRUCTIONS.format(
+            roster_count=len(roster), roster_block=roster_block
+        )
+
+    log.info(
+        "gemini_structure_text",
+        extra={"model": model, "raw_chars": len(raw_text), "roster_aware": bool(roster)},
+    )
+
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=[gtypes.Part.from_text(text=prompt)],
+            config=_build_config(
+                gtypes,
+                structured=True,
+                temperature=temperature,
+                thinking_level=thinking_level,
+            ),
+        )
+    except Exception as exc:
+        if _is_schema_rejection(exc):
+            # Retry without schema constraint
+            try:
+                response = client.models.generate_content(
+                    model=model,
+                    contents=[gtypes.Part.from_text(text=prompt)],
+                    config=_build_config(
+                        gtypes,
+                        structured=False,
+                        temperature=temperature,
+                        thinking_level=thinking_level,
+                    ),
+                )
+            except Exception as exc2:
+                log.error("gemini_structure_text_failed", extra={"error": str(exc2)[:300]})
+                raise OcrUnavailableError(
+                    f"Gemini text structuring failed — {exc2}"
+                ) from exc2
+        else:
+            log.error("gemini_structure_text_failed", extra={"error": str(exc)[:300]})
+            raise OcrUnavailableError(
+                f"Gemini text structuring failed — {exc}"
+            ) from exc
+
+    if not response or not getattr(response, "text", None):
+        raise OcrUnavailableError("Gemini returned empty response for text structuring")
+
+    log.debug("gemini_structure_text_done", extra={"chars": len(response.text)})
+    return _parse_gemini_response(response.text)
+
 
 class FreeAIProvider(OcrProvider):
-    """OCR via free.ai GOT-OCR 2.0 (OpenAI-compatible API, optimised for Arabic)."""
+    """Two-stage OCR: free.ai GOT-OCR 2.0 → plain text, then Gemini text structuring.
+
+    Stage 1  POST https://api.free.ai/v1/ocr/  (Arabic-optimised, cheap ~300 tokens)
+             Returns raw OCR text from the handwriting.
+
+    Stage 2  Text-only Gemini call              (no image pixels, cheaper than a full read)
+             Parses the raw text into structured OcrRows with roster matching.
+
+    If stage 1 fails (quota, network, bad image), :exc:`OcrUnavailableError` is raised
+    and the caller (image_workflow) falls back to :class:`GeminiProvider` which reads the
+    image directly.
+
+    Quota note: free.ai returns HTTP 402 (not 429) when the daily token pool is exhausted.
+    Both codes are treated as non-transient quota errors (no retry, immediate fallback).
+    """
 
     def __init__(
         self,
@@ -242,6 +417,9 @@ class FreeAIProvider(OcrProvider):
         base_s: float = 2.0,
         cap_s: float = 16.0,
         api_key_env: str = "FREEAI_API_KEY",
+        gemini_model: str = _DEFAULT_GEMINI_MODEL,
+        gemini_temperature: Optional[float] = 0.0,
+        gemini_thinking_level: Optional[str] = None,
     ):
         self.model_name = model
         self.min_confidence = min_confidence
@@ -250,112 +428,122 @@ class FreeAIProvider(OcrProvider):
         self.base_s = base_s
         self.cap_s = cap_s
         self.api_key_env = api_key_env
-        self._client = None  # lazy init
+        self.gemini_model = gemini_model
+        self.gemini_temperature = gemini_temperature
+        self.gemini_thinking_level = gemini_thinking_level
+        self.last_usage: Optional[dict] = None
 
-    def _get_client(self):
-        if self._client is None:
-            try:
-                import openai
-            except ImportError:
-                raise ImportError(
-                    "openai package not installed. Run: pip install openai"
-                )
-            api_key = os.environ.get(self.api_key_env, "")
-            if not api_key:
-                raise ValueError(
-                    f"{self.api_key_env} env var is not set. "
-                    "Get a key from https://www.free.ai/"
-                )
-            self._client = openai.OpenAI(
-                api_key=api_key,
-                base_url="https://api.free.ai/v1/",
-                timeout=self.timeout_s,
+    def _get_api_key(self) -> str:
+        api_key = os.environ.get(self.api_key_env, "")
+        if not api_key:
+            raise ValueError(
+                f"{self.api_key_env} env var is not set. "
+                "Get a key from https://www.free.ai/"
             )
-        return self._client
+        return api_key
 
     @staticmethod
     def _is_token_limit(exc: BaseException) -> bool:
-        """True if the error signals daily token / rate limit exhaustion."""
-        msg = str(exc).lower()
+        """True if the error signals daily token / rate-limit exhaustion.
+
+        free.ai returns HTTP 402 (payment required / quota exceeded) when the
+        free daily token pool is empty, and 429 for per-minute rate limiting.
+        Both are non-transient: retrying the same call won't help.
+        """
         status = http_status(exc)
-        if status == 429:
+        if status in (402, 429):
             return True
+        msg = str(exc).lower()
         return sum(1 for kw in _TOKEN_LIMIT_KEYWORDS if kw in msg) >= 2
 
-    def read(self, image_bytes: bytes, roster: Optional[list[str]] = None) -> list[OcrRow]:
-        """Send image to free.ai GOT-OCR 2.0 and parse the JSON response."""
-        client = self._get_client()
-        mime_type = _detect_mime(image_bytes)
-        image_b64 = base64.b64encode(image_bytes).decode("ascii")
+    def _call_ocr_endpoint(self, image_bytes: bytes, mime_type: str) -> str:
+        """POST to /v1/ocr/ and return the plain OCR text.
 
+        Uses multipart form data: ``image`` field contains the raw image bytes.
+        Raises :exc:`OcrUnavailableError` on quota (402/429) or API failure.
+        """
+        api_key = self._get_api_key()
+
+        def _attempt():
+            resp = _requests.post(
+                _FREEAI_OCR_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"image": ("image", image_bytes, mime_type)},
+                data={"model": self.model_name},
+                timeout=self.timeout_s,
+            )
+            # Quota codes are non-transient — surface them so retry_call does
+            # not loop and so the caller can fall back immediately.
+            if resp.status_code in (402, 429):
+                body = resp.text[:300]
+                err: Exception = Exception(
+                    f"Error code: {resp.status_code} — {body}"
+                )
+                err.status_code = resp.status_code  # type: ignore[attr-defined]
+                raise err
+            if not resp.ok:
+                body = resp.text[:300]
+                log.error(
+                    "freeai_ocr_error",
+                    extra={"status": resp.status_code, "body": body},
+                )
+                resp.raise_for_status()
+            return resp
+
+        try:
+            response = retry_call(
+                _attempt,
+                op="freeai_ocr",
+                max_attempts=self.max_attempts,
+                base_s=self.base_s,
+                cap_s=self.cap_s,
+                include_quota=False,  # 429 is non-transient for free.ai
+                context={"model": self.model_name},
+            )
+        except Exception as exc:
+            if self._is_token_limit(exc):
+                log.warning("freeai_token_limit", extra={"error": str(exc)[:200]})
+                raise OcrUnavailableError(
+                    f"Free.ai daily token limit reached — {exc}"
+                ) from exc
+            log.error("freeai_api_error", extra={"error": str(exc)[:300]})
+            raise OcrUnavailableError(f"Free.ai OCR failed — {exc}") from exc
+
+        # Parse the response — try JSON first, fall back to raw text
+        try:
+            data = response.json()
+            raw_text = (data.get("text") or data.get("content") or "").strip()
+        except Exception:
+            raw_text = response.text.strip()
+
+        return raw_text
+
+    def read(self, image_bytes: bytes, roster: Optional[list[str]] = None) -> list[OcrRow]:
+        """Two-stage read: (1) free.ai /v1/ocr/ → raw text, (2) Gemini text structuring."""
+        self.last_usage = None
+        mime_type = _detect_mime(image_bytes)
         log.info(
             "freeai_ocr_request",
             extra={"model": self.model_name, "mime": mime_type, "roster_aware": bool(roster)},
         )
 
-        prompt = _build_prompt(roster)
-        data_url = f"data:{mime_type};base64,{image_b64}"
-
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": data_url},
-                    },
-                    {
-                        "type": "text",
-                        "text": prompt,
-                    },
-                ],
-            },
-        ]
-
-        def _call():
-            return client.chat.completions.create(
-                model=self.model_name,
-                messages=messages,
-                temperature=0.0,
-                max_tokens=8192,
-            )
-
-        try:
-            response = retry_call(
-                _call,
-                op="freeai_generate",
-                max_attempts=self.max_attempts,
-                base_s=self.base_s,
-                cap_s=self.cap_s,
-                include_quota=False,
-                context={"model": self.model_name},
-            )
-        except Exception as exc:
-            if self._is_token_limit(exc):
-                log.warning(
-                    "freeai_token_limit",
-                    extra={"error": str(exc)[:200]},
-                )
-                raise OcrUnavailableError(
-                    f"Free.ai daily token limit reached — {exc}"
-                ) from exc
-            log.error("freeai_api_error", extra={"error": str(exc)[:300]})
-            raise OcrUnavailableError(
-                f"Free.ai OCR failed — {exc}"
-            ) from exc
-
-        raw_text = ""
-        if response and response.choices:
-            content = response.choices[0].message.content
-            if content:
-                raw_text = content.strip()
+        raw_text = self._call_ocr_endpoint(image_bytes, mime_type)
 
         if not raw_text:
             log.error("freeai_empty_response")
             raise OcrUnavailableError("Free.ai returned an empty response")
 
-        log.debug("freeai_raw_response", extra={"chars": len(raw_text)})
-        return _parse_gemini_response(raw_text)
+        log.debug("freeai_raw_text", extra={"chars": len(raw_text)})
+        rows = _gemini_structure_ocr_text(
+            raw_text,
+            roster,
+            model=self.gemini_model,
+            timeout_ms=int(self.timeout_s * 1000),
+            temperature=self.gemini_temperature,
+            thinking_level=self.gemini_thinking_level,
+        )
+        self.last_usage = {"model": self.gemini_model, "calls": 2, "fallbacks": 0}
+        return rows
 
 
 # ─── Gemini provider ─────────────────────────────────────────────────────────
@@ -384,9 +572,87 @@ def _response_schema() -> dict:
     }
 
 
-def _build_config(gtypes, structured: bool = True):
-    """GenerateContentConfig for OCR. ``structured`` asks Gemini for schema-constrained JSON."""
-    kwargs = {"temperature": 0.0, "max_output_tokens": 8192}   # deterministic output
+def _supports_config_field(gtypes, field_name: str) -> bool:
+    """Feature-detect whether GenerateContentConfig in installed google-genai supports field_name."""
+    cfg_cls = getattr(gtypes, "GenerateContentConfig", None)
+    if cfg_cls is None:
+        return False
+    fields = getattr(cfg_cls, "model_fields", None)
+    if fields is None:
+        fields = getattr(cfg_cls, "__fields__", None)
+    if isinstance(fields, dict):
+        return field_name in fields
+    return True  # Test mock / duck-typed gtypes without Pydantic field map
+
+
+def _resolve_media_resolution(gtypes, value: Optional[str]):
+    """Convert 'low'|'medium'|'high' into gtypes.MediaResolution enum when supported."""
+    if value is None:
+        return None
+    if not _supports_config_field(gtypes, "media_resolution"):
+        log.warning("gemini_feature_unsupported", extra={"feature": "media_resolution", "value": value})
+        return None
+    enum_cls = getattr(gtypes, "MediaResolution", None)
+    if enum_cls is None:
+        log.warning("gemini_feature_unsupported", extra={"feature": "MediaResolution", "value": value})
+        return None
+    enum_key = f"MEDIA_RESOLUTION_{str(value).strip().upper()}"
+    member = getattr(enum_cls, enum_key, None)
+    if member is None:
+        log.warning("gemini_invalid_media_resolution", extra={"value": value})
+        return None
+    return member
+
+
+def _resolve_thinking_config(gtypes, level: Optional[str]):
+    """Build gtypes.ThinkingConfig(thinking_level=...) when supported by installed SDK."""
+    if level is None:
+        return None
+    if not _supports_config_field(gtypes, "thinking_config"):
+        log.warning("gemini_feature_unsupported", extra={"feature": "thinking_config", "value": level})
+        return None
+    tc_cls = getattr(gtypes, "ThinkingConfig", None)
+    tl_cls = getattr(gtypes, "ThinkingLevel", None)
+    if tc_cls is None or tl_cls is None:
+        log.warning("gemini_feature_unsupported", extra={"feature": "thinking_level", "value": level})
+        return None
+    tc_fields = getattr(tc_cls, "model_fields", None)
+    if isinstance(tc_fields, dict) and "thinking_level" not in tc_fields:
+        log.warning("gemini_feature_unsupported", extra={"feature": "ThinkingConfig.thinking_level", "value": level})
+        return None
+    member = getattr(tl_cls, str(level).strip().upper(), None)
+    if member is None:
+        log.warning("gemini_invalid_thinking_level", extra={"value": level})
+        return None
+    try:
+        return tc_cls(thinking_level=member)
+    except Exception as exc:
+        log.warning("gemini_thinking_config_rejected", extra={"value": level, "error": str(exc)[:120]})
+        return None
+
+
+def _build_config(
+    gtypes,
+    structured: bool = True,
+    *,
+    temperature: Optional[float] = 0.0,
+    media_resolution: Optional[str] = None,
+    thinking_level: Optional[str] = None,
+):
+    """GenerateContentConfig for OCR.
+
+    ``structured`` requests schema-constrained JSON.
+    ``temperature=None`` omits ``temperature`` so the SDK/model uses its own default.
+    """
+    kwargs: dict = {"max_output_tokens": 8192}
+    if temperature is not None:
+        kwargs["temperature"] = float(temperature)
+    mr = _resolve_media_resolution(gtypes, media_resolution)
+    if mr is not None:
+        kwargs["media_resolution"] = mr
+    tc = _resolve_thinking_config(gtypes, thinking_level)
+    if tc is not None:
+        kwargs["thinking_config"] = tc
     if structured:
         kwargs["response_mime_type"] = "application/json"
         kwargs["response_schema"] = _response_schema()
@@ -408,12 +674,16 @@ class GeminiProvider(OcrProvider):
 
     def __init__(
         self,
-        model: str = "gemini-3.1-flash-lite",
+        model: str = _DEFAULT_GEMINI_MODEL,
         min_confidence: float = 0.75,
         timeout_s: float = 60.0,
         max_attempts: int = 3,
         base_s: float = 2.0,
         cap_s: float = 16.0,
+        temperature: Optional[float] = 0.0,
+        media_resolution: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+        fallback_models: Optional[list[str]] = None,
     ):
         self.model_name = model
         self.min_confidence = min_confidence
@@ -421,7 +691,12 @@ class GeminiProvider(OcrProvider):
         self.max_attempts = max_attempts
         self.base_s = base_s
         self.cap_s = cap_s
+        self.temperature = temperature
+        self.media_resolution = media_resolution
+        self.thinking_level = thinking_level
+        self.fallback_models = list(fallback_models) if fallback_models is not None else list(_DEFAULT_GEMINI_FALLBACKS)
         self._client = None  # lazy init
+        self.last_usage: Optional[dict] = None
 
     def _get_client(self):
         if self._client is None:
@@ -448,17 +723,22 @@ class GeminiProvider(OcrProvider):
         """Send image to Gemini and parse the structured JSON response."""
         from google.genai import types as gtypes
 
+        self.last_usage = None
         client = self._get_client()
-
-        # Encode image as base64 for the API
-        image_b64 = base64.b64encode(image_bytes).decode("ascii")
 
         # Determine MIME type from image bytes magic bytes
         mime_type = _detect_mime(image_bytes)
 
         log.info(
             "gemini_ocr_request",
-            extra={"model": self.model_name, "mime": mime_type, "roster_aware": bool(roster)},
+            extra={
+                "model": self.model_name,
+                "mime": mime_type,
+                "roster_aware": bool(roster),
+                "temperature": self.temperature,
+                "media_resolution": self.media_resolution,
+                "thinking_level": self.thinking_level,
+            },
         )
 
         prompt = _build_prompt(roster)
@@ -470,13 +750,14 @@ class GeminiProvider(OcrProvider):
         ]
 
         models_to_try = [self.model_name]
-        # Fallback candidates if primary model hits quota (429), high demand (503), or 404
-        fallbacks = ["gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash"]
-        for fb in fallbacks:
-            if fb not in models_to_try:
+        for fb in self.fallback_models:
+            if fb and fb not in models_to_try:
                 models_to_try.append(fb)
 
         response = None
+        model_used = self.model_name
+        fallbacks_count = 0
+        calls_count = 0
         last_error: Optional[BaseException] = None
         health_seen: set = set()   # at most one health event per kind per read
 
@@ -487,13 +768,27 @@ class GeminiProvider(OcrProvider):
         def _config():
             if structured["on"]:
                 try:
-                    return _build_config(gtypes, True)
+                    return _build_config(
+                        gtypes,
+                        True,
+                        temperature=self.temperature,
+                        media_resolution=self.media_resolution,
+                        thinking_level=self.thinking_level,
+                    )
                 except Exception as exc:
                     structured["on"] = False
                     log.warning("gemini_schema_unavailable", extra={"error": str(exc)[:120]})
-            return _build_config(gtypes, False)
+            return _build_config(
+                gtypes,
+                False,
+                temperature=self.temperature,
+                media_resolution=self.media_resolution,
+                thinking_level=self.thinking_level,
+            )
 
         def _call(model_name: str):
+            nonlocal calls_count
+            calls_count += 1
             try:
                 return client.models.generate_content(model=model_name, contents=contents, config=_config())
             except Exception as exc:
@@ -501,8 +796,18 @@ class GeminiProvider(OcrProvider):
                     raise
                 structured["on"] = False
                 log.warning("gemini_schema_rejected", extra={"model": model_name, "error": str(exc)[:120]})
+                calls_count += 1
                 return client.models.generate_content(
-                    model=model_name, contents=contents, config=_build_config(gtypes, False))
+                    model=model_name,
+                    contents=contents,
+                    config=_build_config(
+                        gtypes,
+                        False,
+                        temperature=self.temperature,
+                        media_resolution=self.media_resolution,
+                        thinking_level=self.thinking_level,
+                    ),
+                )
 
         for model_candidate in models_to_try:
             try:
@@ -522,6 +827,7 @@ class GeminiProvider(OcrProvider):
                 last_error = exc
                 health.record_exc(health_seen, exc)
                 if is_transient(exc) or http_status(exc) in (404,):
+                    fallbacks_count += 1
                     log.warning(
                         "gemini_model_fallback",
                         extra={"failed_model": model_candidate, "status": http_status(exc),
@@ -531,8 +837,10 @@ class GeminiProvider(OcrProvider):
                 log.error("gemini_api_error", extra={"model": model_candidate, "error": str(exc)[:300]})
                 raise
             if response is not None and getattr(response, "text", None):
+                model_used = model_candidate
                 break
             # Empty / blocked reply (e.g. safety filter): try the next model.
+            fallbacks_count += 1
             log.warning("gemini_empty_response", extra={"model": model_candidate})
             response = None
 
@@ -547,8 +855,14 @@ class GeminiProvider(OcrProvider):
                 f"quota exhausted or service unavailable; {reason}"
             ) from last_error
 
+        self.last_usage = _extract_usage_metadata(
+            response,
+            model=model_used,
+            fallbacks=fallbacks_count,
+            calls=calls_count,
+        )
         raw_text = response.text.strip()
-        log.debug("gemini_raw_response", extra={"chars": len(raw_text)})
+        log.debug("gemini_raw_response", extra={"chars": len(raw_text), **self.last_usage})
 
         return _parse_gemini_response(raw_text)
 
@@ -576,12 +890,63 @@ class MockProvider(OcrProvider):
 
 # ─── Factory ──────────────────────────────────────────────────────────────────
 
+def _gemini_settings(cfg: dict) -> dict:
+    """Extract normalized Gemini settings from attendance.ocr config."""
+    gem = (cfg or {}).get("gemini") or {}
+    if not isinstance(gem, dict):
+        gem = {}
+    fallbacks = gem.get("fallback_models")
+    return {
+        "temperature": gem["temperature"] if "temperature" in gem else 0.0,
+        "media_resolution": gem.get("media_resolution"),
+        "thinking_level": gem.get("thinking_level"),
+        "fallback_models": list(fallbacks) if isinstance(fallbacks, list) else None,
+        "model": gem.get("model"),
+    }
+
+
+def build_gemini_provider(cfg: dict, *, for_fallback: bool = False) -> GeminiProvider:
+    """Single canonical builder for GeminiProvider (used by primary, 2nd pass, and fallback)."""
+    gem = _gemini_settings(cfg)
+    min_conf = float(cfg.get("min_confidence", 0.75))
+    timeout_s = float(cfg.get("timeout_s", 60))
+    max_attempts = int(cfg.get("max_attempts", 3))
+
+    deprecated_fb = cfg.get("gemini_fallback_model")
+    if deprecated_fb:
+        log.warning(
+            "deprecated_ocr_config_key",
+            extra={"key": "gemini_fallback_model", "replacement": "attendance.ocr.gemini.fallback_models"},
+        )
+
+    cfg_model = cfg.get("model")
+    if for_fallback:
+        chosen = deprecated_fb or gem["model"] or (
+            cfg_model if (cfg_model and cfg_model != "got-ocr2") else None
+        ) or (gem["fallback_models"][0] if gem["fallback_models"] else _DEFAULT_GEMINI_MODEL)
+    else:
+        chosen = (
+            cfg_model if (cfg_model and cfg_model != "got-ocr2") else None
+        ) or gem["model"] or _DEFAULT_GEMINI_MODEL
+
+    return GeminiProvider(
+        model=chosen,
+        min_confidence=min_conf,
+        timeout_s=timeout_s,
+        max_attempts=max_attempts,
+        temperature=gem["temperature"],
+        media_resolution=gem["media_resolution"],
+        thinking_level=gem["thinking_level"],
+        fallback_models=gem["fallback_models"],
+    )
+
+
 def build_provider(cfg: dict) -> OcrProvider:
     """Build the OCR provider from the config dict (attendance.ocr section).
 
     Supported values for ``provider``:
-        ``"freeai"``      – Free.ai GOT-OCR 2.0 (default, cloud, Arabic-optimised).
-        ``"gemini"``      – Gemini Flash (cloud, fallback).
+        ``"freeai"``      – Free.ai GOT-OCR 2.0 (cloud, plain OCR + Gemini structuring).
+        ``"gemini"``      – Gemini Flash (cloud multimodal).
         ``"mock"``        – Fixed rows for tests / dry-run demos.
     """
     provider_name = cfg.get("provider", "freeai")
@@ -589,20 +954,25 @@ def build_provider(cfg: dict) -> OcrProvider:
     min_conf = float(cfg.get("min_confidence", 0.75))
 
     if provider_name == "freeai":
+        gem = _gemini_settings(cfg)
+        stage2_model = (
+            cfg.get("gemini_fallback_model")
+            or gem["model"]
+            or (gem["fallback_models"][0] if gem["fallback_models"] else None)
+            or _DEFAULT_GEMINI_MODEL
+        )
         return FreeAIProvider(
             model=model,
             min_confidence=min_conf,
             timeout_s=float(cfg.get("timeout_s", 60)),
             max_attempts=int(cfg.get("max_attempts", 3)),
             api_key_env=cfg.get("freeai_api_key_env", "FREEAI_API_KEY"),
+            gemini_model=stage2_model,
+            gemini_temperature=gem["temperature"],
+            gemini_thinking_level=gem["thinking_level"],
         )
     elif provider_name == "gemini":
-        return GeminiProvider(
-            model=model if model != "got-ocr2" else "gemini-3.1-flash-lite",
-            min_confidence=min_conf,
-            timeout_s=float(cfg.get("timeout_s", 60)),
-            max_attempts=int(cfg.get("max_attempts", 3)),
-        )
+        return build_gemini_provider(cfg, for_fallback=False)
     elif provider_name == "mock":
         return MockProvider()
 

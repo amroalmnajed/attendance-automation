@@ -14,6 +14,8 @@ from typing import Optional
 
 import yaml
 
+from core.paths import data_path
+
 
 # ─── Attendance mark map ──────────────────────────────────────────────────────
 
@@ -71,6 +73,18 @@ def _load_variants(path: str = "config/name_variants.yaml") -> dict[str, str]:
     ]
     _variants_table = table
     return table
+
+
+def reload_variant_tables(path: str = "config/name_variants.yaml") -> dict[str, str]:
+    """Clear and reload the module-level variant caches.
+
+    Call after name_variants.yaml is edited at runtime (e.g. the webapp's
+    name-management save) so changes take effect without a process restart.
+    """
+    global _variants_table, _phrase_table
+    _variants_table = None
+    _phrase_table = []
+    return _load_variants(path)
 
 
 # ─── Public functions ─────────────────────────────────────────────────────────
@@ -231,9 +245,8 @@ def suggest_variants_from_aliases(
       python -c "from attendance.normalizer import suggest_variants_from_aliases; import json; print(json.dumps(suggest_variants_from_aliases(), indent=2, ensure_ascii=False))"
     """
     import json
-    from pathlib import Path
 
-    p = Path(alias_path)
+    p = data_path(alias_path)
     if not p.exists():
         return []
 

@@ -24,6 +24,7 @@ from attendance.session_resolver import SheetSession
 from attendance.utils.column_utils import col_letter_to_index
 from attendance.writer import WriteCell
 from core.logger import get_logger
+from core.paths import data_path
 
 log = get_logger("review_queue")
 CAIRO = pytz.timezone("Africa/Cairo")
@@ -295,6 +296,7 @@ class _Store:
                     "UPDATE pending_writes SET status = 'processing', updated_at = ? WHERE write_id = ? AND status = 'pending'",
                     [(now, write_id) for write_id in ids],
                 )
+            conn.commit()
             return [{**dict(row), "cells": json.loads(row["cells_json"])} for row in rows]
 
     def release_stale_write_claims(self, older_than_seconds: int = 900) -> int:
@@ -407,7 +409,7 @@ class _Store:
 
 class ReviewQueue:
     def __init__(self, store_dir: str = "review_queue"):
-        self._dir = Path(store_dir)
+        self._dir = data_path(store_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._store = _Store(self._dir / "queue.db")
         # One-time import of existing JSON files
@@ -425,9 +427,6 @@ class ReviewQueue:
                     json_file.rename(json_file.with_suffix(json_file.suffix + ".migrated"))
                 except OSError:
                     pass  # Rename failed, but data is imported
-
-    def _path(self, upload_id: str) -> Path:
-        return self._dir / f"{upload_id}.json"
 
     def _load(self, upload_id: str) -> dict:
         return self._store._load(upload_id)

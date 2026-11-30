@@ -25,6 +25,16 @@ from core.logger import get_logger
 
 log = get_logger("matcher")
 
+# Minimum composite score for an OCR-suggested roster hint to be resolved to
+# the closest actual roster entry (fuzzy phase, matcher.py ~line 258).
+# Kept as a module constant rather than a config key: it is a sanity bound on
+# hint resolution, not a tunable matching threshold.
+SUGGESTED_NAME_RESOLVE_MIN = 90.0
+
+# How far below ``t_high`` the phonetic fallback lane may still accept a match
+# (matcher.py ~line 304). Module constant for the same reason as above.
+PHONETIC_LANE_T_HIGH_MARGIN = 15.0
+
 
 # ─── Enums & data classes ─────────────────────────────────────────────────────
 
@@ -83,8 +93,8 @@ def phonetic_tokens_match(t1: str, t2: str) -> bool:
             return True
         if jellyfish.metaphone(t1) == jellyfish.metaphone(t2):
             return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("matcher_swallowed", extra={"error": str(exc)})
     return False
 
 
@@ -131,9 +141,6 @@ class Matcher:
         margin_strong: float = 20.0,
         alias_lookup: Optional[Callable[[str], Optional[str]]] = None,
         use_phonetic: bool = True,
-        use_ml: bool = False,
-        ml_threshold: float = 0.75,
-        ml_margin: float = 0.05,
     ):
         self.t_high = t_high
         self.margin = margin
@@ -147,31 +154,20 @@ class Matcher:
         # raw paper name -> learned roster name (from human review decisions), or None.
         self.alias_lookup = alias_lookup
         self.use_phonetic = use_phonetic
-        # ML semantic matching
-        self.use_ml = use_ml
-        self.ml_threshold = ml_threshold
-        self.ml_margin = ml_margin
-        self.ml_threshold = ml_threshold
-        self._ml_matcher = None
         # Name pattern resolver for partial matching and nicknames
         self._pattern_resolver: Optional[NamePatternResolver] = None
 
-        # Set of roster rows already claimed in this upload (prevents collisions)
-        # Can be replaced with a shared set for thread-safe concurrent processing
+        # Set of roster rows already claimed by an ACCEPTED match in this
+        # upload (prevents two paper lines auto-accepting the same student).
+        # REVIEW results must never add to this set.
         self._claimed: set[int] = set()
-        # Optional lock for thread-safe collision tracking
-        self._claimed_lock: Optional[threading.Lock] = None
         # name -> normalize_for_matching(name). Normalisation is pure per name, so each roster
         # entry is normalised once per matcher instead of once per query.
         self._norm_cache: dict[str, str] = {}
 
     def reset(self) -> None:
         """Reset collision tracker (and the normalisation cache) between uploads."""
-        if self._claimed_lock:
-            with self._claimed_lock:
-                self._claimed.clear()
-        else:
-            self._claimed = set()
+        self._claimed.clear()
         self._norm_cache = {}
 
     def _norm(self, name: str) -> str:
@@ -243,12 +239,7 @@ class Matcher:
         if pattern_hit is not None:
             return pattern_hit
 
-        # Phase 2: ML semantic matching (BERT-based semantic similarity)
-        ml_hit = self._try_ml_match(raw_name, query, roster, paper_row_index, ocr_confidence, min_confidence)
-        if ml_hit is not None:
-            return ml_hit
-
-        # Phase 3: Fall back to RapidFuzz fuzzy matching
+        # Phase 3: RapidFuzz fuzzy matching
         scored: list[Candidate] = []
         for roster_name, sheet_row in roster:
             norm_roster = self._norm(roster_name)
@@ -269,7 +260,7 @@ class Matcher:
                 # Model may not have copied the roster string verbatim — resolve it
                 # to the closest actual roster entry rather than discarding the hint.
                 resolved = max(scored, key=lambda c: self.score_pair(target, self._norm(c.roster_name)))
-                if self.score_pair(target, self._norm(resolved.roster_name)) >= 90.0:
+                if self.score_pair(target, self._norm(resolved.roster_name)) >= SUGGESTED_NAME_RESOLVE_MIN:
                     suggested = resolved
             if suggested is not None:
                 boost = 10.0 + 10.0 * max(0.0, min(1.0, ocr_suggested_confidence))  # +10..+20
@@ -315,26 +306,17 @@ class Matcher:
         phonetic_lane = (
             self.use_phonetic
             and lead >= self.margin
-            and best.score >= max(self.review_floor, self.t_high - 15.0)
+            and best.score >= max(self.review_floor, self.t_high - PHONETIC_LANE_T_HIGH_MARGIN)
             and phonetic_match(query, self._norm(best.roster_name))
         )
         if not strong_lane and not phonetic_lane:
             if best.score < self.t_high or lead < self.margin:
                 return make_result(MatchDecision.REVIEW, ReasonCode.MATCH_AMBIGUOUS)
 
-        # Gate 6: roster collision
-        if self._claimed_lock:
-            with self._claimed_lock:
-                collision = best.roster_row in self._claimed
-                if not collision:
-                    self._claimed.add(best.roster_row)
-        else:
-            collision = best.roster_row in self._claimed
-            if not collision:
-                self._claimed.add(best.roster_row)
-
-        if collision:
+        # Gate 6: roster collision — claim only once the match is accepted.
+        if best.roster_row in self._claimed:
             return make_result(MatchDecision.REVIEW, ReasonCode.MATCH_ROSTER_COLLISION)
+        self._claimed.add(best.roster_row)
         log.debug(
             "match_accept",
             extra={
@@ -364,15 +346,9 @@ class Matcher:
         if hit is None:
             return None  # student no longer on roster
         cand = Candidate(roster_name=hit[0], roster_row=hit[1], score=100.0)
-        if self._claimed_lock:
-            with self._claimed_lock:
-                collision = hit[1] in self._claimed
-                if not collision:
-                    self._claimed.add(hit[1])
-        else:
-            collision = hit[1] in self._claimed
-            if not collision:
-                self._claimed.add(hit[1])
+        collision = hit[1] in self._claimed
+        if not collision:
+            self._claimed.add(hit[1])
         return MatchResult(
             decision=MatchDecision.REVIEW if collision else MatchDecision.AUTO_ACCEPT,
             reason=ReasonCode.MATCH_ROSTER_COLLISION if collision else ReasonCode.OK,
@@ -393,16 +369,22 @@ class Matcher:
         """Resolve via name pattern matching (partial names, nicknames). None → fall through."""
         resolver = self._get_pattern_resolver()
 
-        # Try partial name matching for each roster entry
+        # Score every roster entry on the unboosted fuzzy metric; pattern
+        # matching only decides *which* entries are eligible candidates and
+        # adds a ranking boost. Auto-accept gates (threshold, margin, token
+        # count) must use the same unboosted scores as the fuzzy path so a
+        # partial/nickname match cannot bypass ambiguity checks.
+        base_scores: dict[int, float] = {}
         scored: list[Candidate] = []
         for roster_name, sheet_row in roster:
+            norm_roster = self._norm(roster_name)
+            base = self.score_pair(query, norm_roster)
+            base_scores[sheet_row] = base
             matched, match_type = resolver.match_partial(query, roster_name)
             if matched:
                 # Boost score based on match type (first/last name matches are strong signals)
                 boost = 15.0 if match_type in ("first", "last") else 10.0
-                norm_roster = self._norm(roster_name)
-                s = self.score_pair(query, norm_roster) + boost
-                scored.append(Candidate(roster_name=roster_name, roster_row=sheet_row, score=min(100.0, s)))
+                scored.append(Candidate(roster_name=roster_name, roster_row=sheet_row, score=min(100.0, base + boost)))
 
         if not scored:
             return None
@@ -412,19 +394,35 @@ class Matcher:
         best = scored[0]
         top3 = scored[:3]
 
-        # Check collision
-        if self._claimed_lock:
-            with self._claimed_lock:
-                collision = best.roster_row in self._claimed
-                if not collision:
-                    self._claimed.add(best.roster_row)
-        else:
-            collision = best.roster_row in self._claimed
-            if not collision:
-                self._claimed.add(best.roster_row)
+        # Check collision without claiming: only an ACCEPTED match may claim a
+        # roster row. Claiming here before the threshold check would let a weak
+        # REVIEW result block a later strong match for the same student.
+        collision = best.roster_row in self._claimed
 
-        # Only auto-accept if score is high enough and no collision
-        if best.score >= self.t_high and not collision:
+        # Same gates as the fuzzy path, evaluated on unboosted scores.
+        best_base = base_scores[best.roster_row]
+        second_base = max(
+            (s for row, s in base_scores.items() if row != best.roster_row),
+            default=0.0,
+        )
+        lead = best_base - second_base
+        token_count = len(query.split())
+
+        accepts = (
+            (
+                best_base >= self.t_high
+                or (
+                    self.t_soft is not None
+                    and best_base >= self.t_soft
+                    and lead >= self.margin_strong
+                )
+            )
+            and lead >= self.margin
+            and token_count >= self.min_tokens_for_auto
+            and not collision
+        )
+        if accepts:
+            self._claimed.add(best.roster_row)
             return MatchResult(
                 decision=MatchDecision.AUTO_ACCEPT,
                 reason=ReasonCode.OK,
@@ -435,98 +433,23 @@ class Matcher:
                 paper_row_index=paper_row_index,
             )
         # Otherwise return REVIEW result
+        if collision:
+            reason = ReasonCode.MATCH_ROSTER_COLLISION
+        elif token_count < self.min_tokens_for_auto:
+            reason = ReasonCode.MATCH_AMBIGUOUS
+        elif best_base >= self.review_floor:
+            reason = ReasonCode.MATCH_AMBIGUOUS
+        else:
+            reason = ReasonCode.MATCH_LOW_SCORE
         return MatchResult(
             decision=MatchDecision.REVIEW,
-            reason=ReasonCode.MATCH_ROSTER_COLLISION if collision else ReasonCode.MATCH_LOW_SCORE,
+            reason=reason,
             best=best,
             top3=top3,
             raw_name=raw_name,
             normalized_query=query,
             paper_row_index=paper_row_index,
         )
-
-    def _try_ml_match(
-        self,
-        raw_name: str,
-        query: str,
-        roster: list[tuple[str, int]],
-        paper_row_index: int,
-        ocr_confidence: float,
-        min_confidence: float,
-    ) -> Optional[MatchResult]:
-        """Resolve via ML semantic matching. None → fall through to RapidFuzz."""
-        if not self.use_ml:
-            return None
-
-        # Gate 1: OCR confidence check (enforced before ML matching)
-        if ocr_confidence < min_confidence:
-            return None
-
-        # Gate 4: Token count check
-        if len(query.split()) < self.min_tokens_for_auto:
-            return None
-
-        # Lazy-load ML matcher
-        if self._ml_matcher is None:
-            try:
-                from attendance.ml_matcher import init_ml_matcher
-                self._ml_matcher = init_ml_matcher(threshold=self.ml_threshold)
-            except ImportError:
-                log.warning("ML matching requested but sentence-transformers not available")
-                self.use_ml = False
-                return None
-
-        roster_names = [name for name, _ in roster]
-        matched_name, similarity, top3 = self._ml_matcher.match(raw_name, roster_names, self.ml_threshold)
-
-        if matched_name is None:
-            return None
-
-        # Gate 5: Ambiguity margin check
-        if len(top3) >= 2:
-            top1_score = top3[0][1]
-            top2_score = top3[1][1]
-            margin = top1_score - top2_score
-            if margin < self.ml_margin:
-                return None
-
-        # Find the roster entry for the matched name
-        hit = next(((n, r) for n, r in roster if n == matched_name), None)
-        if hit is None:
-            return None
-
-        # Convert similarity (0-1) to score (0-100)
-        score = similarity * 100.0
-        cand = Candidate(roster_name=hit[0], roster_row=hit[1], score=score)
-        if self._claimed_lock:
-            with self._claimed_lock:
-                collision = hit[1] in self._claimed
-                if not collision:
-                    self._claimed.add(hit[1])
-        else:
-            collision = hit[1] in self._claimed
-            if not collision:
-                self._claimed.add(hit[1])
-
-        # Build top3 candidates with roster rows
-        top3_candidates = []
-        for name, sim in top3:
-            roster_entry = next(((n, r) for n, r in roster if n == name), None)
-            if roster_entry:
-                top3_candidates.append(
-                    Candidate(roster_name=roster_entry[0], roster_row=roster_entry[1], score=sim * 100.0)
-                )
-
-        return MatchResult(
-            decision=MatchDecision.REVIEW if collision else MatchDecision.AUTO_ACCEPT,
-            reason=ReasonCode.MATCH_ROSTER_COLLISION if collision else ReasonCode.OK,
-            best=cand,
-            top3=top3_candidates[:3],
-            raw_name=raw_name,
-            normalized_query=query,
-            paper_row_index=paper_row_index,
-        )
-
 
 def build_matcher(cfg: dict, alias_lookup: Optional[Callable[[str], Optional[str]]] = None) -> Matcher:
     """Construct a Matcher from the config dict (attendance.match section)."""
@@ -542,9 +465,6 @@ def build_matcher(cfg: dict, alias_lookup: Optional[Callable[[str], Optional[str
         weight_sort=float(cfg.get("weights", {}).get("token_sort", 0.5)),
         weight_set=float(cfg.get("weights", {}).get("token_set", 0.5)),
         use_phonetic=bool(cfg.get("use_phonetic", cfg.get("phonetic", True))),
-        use_ml=bool(cfg.get("use_ml", False)),
-        ml_threshold=float(cfg.get("ml_threshold", 0.75)),
-        ml_margin=float(cfg.get("ml_margin", 0.05)),
     )
 
 

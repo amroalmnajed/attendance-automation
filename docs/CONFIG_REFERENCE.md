@@ -137,7 +137,7 @@ Ingestion settings for photos.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| channel | string | cli | Ingestion channel: google_form_drive, drive_folder, telegram, or cli |
+| channel | string | cli | Ingestion channel: google_form_drive, drive_folder, or cli |
 | poll_interval_s | integer | 300 | Poll interval for automatic ingestion (seconds) |
 | form_responses_sheet_id_env | string | INGEST_SHEET_ID | Environment variable for form responses sheet |
 | inbox_folder_id_env | string | INBOX_FOLDER_ID | Environment variable for inbox folder |
@@ -149,11 +149,9 @@ Ingestion settings for photos.
 
 ### attendance.authorized
 
-Authorized users for bot commands.
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| telegram_ids | list | [] | Authorized Telegram user IDs |
+> Removed: the chat bot (and its `authorized.telegram_ids` allow-list) has been
+> retired. Web access is controlled by the webapp's shared-password auth
+> (`WEBAPP_PASSWORD`) — see `webapp/README.md`.
 
 ### attendance.reminders
 
@@ -208,10 +206,15 @@ OCR configuration.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| provider | string | freeai | OCR provider: freeai, gemini, or mock |
-| model | string | got-ocr2 | Model name |
+| provider | string | gemini | OCR provider: freeai, gemini, or mock |
+| model | string | gemini-3.5-flash-lite | Model name |
 | freeai_api_key_env | string | FREEAI_API_KEY | Environment variable for API key |
 | fallback_to_gemini | boolean | true | Fallback to Gemini on token limit |
+| gemini_fallback_model | string | null | *Deprecated* alias for `gemini.fallback_models[0]` |
+| gemini.temperature | float\|null | 0.0 | Sampling temperature (`null` = omit, uses SDK default 1.0) |
+| gemini.media_resolution | string\|null | null | Multimodal vision token cap: `low`, `medium`, `high`, or `null` |
+| gemini.thinking_level | string\|null | null | Gemini thinking level: `minimal`, `low`, `medium`, `high`, or `null` |
+| gemini.fallback_models | list\|null | [gemini-3.5-flash-lite, ...] | Ordered Gemini model fallback list (excludes models retiring within 90 days) |
 | passes | integer | 2 | Number of OCR passes |
 | timeout_s | integer | 60 | Request timeout (seconds) |
 | max_attempts | integer | 3 | Maximum retry attempts |
@@ -371,7 +374,7 @@ The following environment variables are referenced in the configuration:
 | Variable | Purpose |
 |----------|---------|
 | GOOGLE_APPLICATION_CREDENTIALS | Google Cloud credentials path |
-| NOTIFY_TO | Notification recipients email/Telegram |
+| NOTIFY_TO | Notification recipients (email) |
 | INGEST_SHEET_ID | Google Form responses sheet ID |
 | INBOX_FOLDER_ID | Drive inbox folder ID |
 | FREEAI_API_KEY | FreeAI API key for OCR |
