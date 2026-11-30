@@ -505,5 +505,6 @@ def test_install_job_queue():
     app = SimpleNamespace(job_queue=_MockJobQueue())
     installed = writer.install(app, lambda: {})
     assert installed is True
-    assert len(jobs) == 1
+    assert len(jobs) == 2
     assert jobs[0]["name"] == "attendance_pending_writes"
+    assert jobs[1]["name"] == "attendance_dead_letter"

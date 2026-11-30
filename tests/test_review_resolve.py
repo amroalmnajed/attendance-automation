@@ -103,7 +103,7 @@ def test_review_resolve_writes_sheet_before_marking_resolved():
 
         call_order: list[str] = []
 
-        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg):
+        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg, resolved_by=None):
             call_order.append("write")
             result = MagicMock()
             result.written = [cells[0]]
@@ -138,7 +138,7 @@ def test_review_resolve_dry_run_does_not_resolve():
 
         write_dry_run_flag: list[bool] = []
 
-        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg):
+        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg, resolved_by=None):
             write_dry_run_flag.append(dry_run)
             result = MagicMock()
             result.written = []
@@ -168,7 +168,7 @@ def test_review_resolve_fails_if_write_fails():
         upload_id = "test_upload_789"
         item_id = _enqueue_item(rq, upload_id)
 
-        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg):
+        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg, resolved_by=None):
             raise RuntimeError("Sheet write failed")
 
         with patch("attendance.writer.batch_write", side_effect=mock_batch_write), \
@@ -195,7 +195,7 @@ def test_review_resolve_learns_alias_after_successful_write():
         raw_name = "Mohamed Ali"
         item_id = _enqueue_item(rq, upload_id, raw_name=raw_name)
 
-        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg):
+        def mock_batch_write(session_info, cells, upload_id, dry_run, retry_cfg, resolved_by=None):
             result = MagicMock()
             result.written = [cells[0]]
             result.skipped = []
