@@ -144,7 +144,7 @@ pytest tests/test_ocr_benchmark.py -v
 # config/attendance.yaml
 ml_matching:
   enabled: true
-  model: models/fine_tuned_main  # Path to fine-tuned model
+  model: models/fine_tuned_matcher  # Path to fine-tuned model
   cache_embeddings: true
   retrain_interval_days: 7
   threshold: 0.75
@@ -157,10 +157,10 @@ from attendance.ml_matcher import MLMatcher
 from attendance.session_resolver import SessionResolver
 
 # Initialize matcher
-matcher = MLMatcher(model_name="models/fine_tuned_main")
+matcher = MLMatcher(model_name="models/fine_tuned_matcher")
 
 # Warm cache with roster embeddings
-resolver = SessionResolver(course_key="main")
+resolver = SessionResolver(course_key="g10")
 roster = resolver.get_roster()
 roster_names = [name for name, _ in roster]
 
@@ -297,7 +297,7 @@ log_result(ocr_name, baseline_match, ml_match, ground_truth)
 - Retrain and evaluate before deployment
 
 ### Model Versioning
-- Save models with version numbers (e.g., `fine_tuned_main_v1`)
+- Save models with version numbers (e.g., `fine_tuned_matcher_v1`)
 - Keep previous version for rollback
 - Document training data and hyperparameters
 
