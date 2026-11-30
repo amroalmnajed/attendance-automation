@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
+import json
 import math
 import os
 import re
@@ -63,6 +65,7 @@ except ImportError:  # pragma: no cover
 
 DEFAULT_CASES_PATH = Path("eval/ocr/cases.yaml")
 DEFAULT_DRAFT_PATH = Path("eval/ocr/cases.draft.yaml")
+DEFAULT_ROSTERS_PATH = Path("eval/ocr/rosters.yaml")
 DEFAULT_ALLOWED_VALUES = ["Present", "Late", "Not complete", "Absent"]
 
 # Standard paid-tier USD per 1M tokens as of 2026-11-30 (ai.google.dev/gemini-api/docs/pricing).
@@ -203,26 +206,50 @@ def _normalize_roster(raw_roster: list[Any]) -> list[tuple[str, int]]:
     return out
 
 
+def load_shared_rosters(
+    path: Path = DEFAULT_ROSTERS_PATH,
+) -> dict[str, list[tuple[str, int]]]:
+    """Load shared per-course rosters from ``eval/ocr/rosters.yaml`` if present."""
+    if not path.exists():
+        return {}
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        return {}
+    block = raw.get("rosters") if isinstance(raw.get("rosters"), dict) else raw
+    out: dict[str, list[tuple[str, int]]] = {}
+    for course, entries in block.items():
+        if isinstance(entries, list):
+            out[str(course)] = _normalize_roster(entries)
+    return out
+
+
 def load_cases(
     path: Path = DEFAULT_CASES_PATH,
     *,
     include_unverified: bool = False,
     max_cases: Optional[int] = None,
+    rosters_path: Path = DEFAULT_ROSTERS_PATH,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    """Load eval cases. Returns (verified_cases, unverified_cases, total_in_file)."""
+    """Load eval cases and fill omitted per-case rosters from shared ``rosters.yaml``."""
     if not path.exists():
         return [], [], 0
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     raw_cases = data.get("cases", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+    shared_rosters = load_shared_rosters(rosters_path)
     verified: list[dict[str, Any]] = []
     unverified: list[dict[str, Any]] = []
     for case in raw_cases:
         if not isinstance(case, dict):
             continue
-        if case.get("verified") is True:
-            verified.append(case)
+        resolved_case = dict(case)
+        if not resolved_case.get("roster"):
+            course = str(resolved_case.get("course") or "")
+            if course in shared_rosters:
+                resolved_case["roster"] = [list(item) for item in shared_rosters[course]]
+        if resolved_case.get("verified") is True:
+            verified.append(resolved_case)
         elif include_unverified:
-            unverified.append(case)
+            unverified.append(resolved_case)
     if max_cases is not None and max_cases >= 0:
         verified = verified[:max_cases]
         remaining = max(0, max_cases - len(verified))
@@ -372,6 +399,9 @@ def evaluate_case(
     )
 
     roster = _normalize_roster(case.get("roster") or [])
+    if not roster:
+        shared = load_shared_rosters()
+        roster = shared.get(str(case.get("course") or ""), [])
     roster_names = [n for n, _ in roster] if ocr_cfg.get("send_roster_to_provider", True) else None
     min_conf = float(ocr_cfg.get("min_confidence", 0.75))
     prov = provider if provider is not None else build_provider(ocr_cfg)
@@ -709,6 +739,248 @@ def bootstrap_draft_cases(
     return len(cases_out), rows_included, skipped
 
 
+def _load_env_if_present() -> None:
+    """Best-effort load of local .env for live Gemini calls (never prints values)."""
+    try:
+        from dotenv import load_dotenv
+        env_path = _PROJECT_ROOT / ".env"
+        if env_path.exists():
+            # override=True prevents stale OS/shell keys from shadowing .env
+            load_dotenv(env_path, override=True)
+    except Exception:
+        pass
+
+
+def _resolve_course_and_resolved(
+    review_dir: str,
+    logs_dir: Path,
+) -> tuple[dict[str, str], dict[str, list[dict[str, Any]]]]:
+    """Map normalized image paths -> course and any existing ReviewQueue resolutions."""
+    img_course: dict[str, str] = {}
+    img_resolved: dict[str, list[dict[str, Any]]] = {}
+    rq = ReviewQueue(store_dir=review_dir)
+    for uid in rq._store.list_all_upload_ids():
+        if _FIXTURE_ID_RE.match(str(uid)):
+            continue
+        try:
+            items = (rq._load(uid) or {}).get("items", [])
+        except Exception:
+            continue
+        for it in items:
+            ref = str(it.get("image_ref") or "").replace("\\", "/").strip()
+            course = str(it.get("course") or "")
+            name_key = Path(ref).name if ref else ""
+            if ref and course:
+                img_course[ref] = course
+                img_course.setdefault(name_key, course)
+            if it.get("status") == "resolved":
+                res = it.get("resolution") or {}
+                if res.get("roster_name"):
+                    entry = {
+                        "student": str(res["roster_name"]),
+                        "mark": _canonical_mark(res.get("attendance_value") or it.get("raw_mark") or "Present"),
+                        "paper_text": str(it.get("raw_name") or ""),
+                        "draft_status": "human_resolved",
+                    }
+                    img_resolved.setdefault(ref, []).append(entry)
+                    if name_key and name_key != ref:
+                        img_resolved.setdefault(name_key, []).append(entry)
+    _supplement_courses_from_logs(logs_dir, img_course)
+    return img_course, img_resolved
+
+
+def _supplement_courses_from_logs(logs_dir: Path, img_course: dict[str, str]) -> None:
+    """Infer upload_id -> course & image_ref from local JSONL logs when absent from ReviewQueue."""
+    uid_course: dict[str, str] = {}
+    audit_path = logs_dir / "audit.jsonl"
+    if audit_path.exists():
+        for line in audit_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if obj.get("upload_id") and obj.get("course"):
+                uid_course[str(obj["upload_id"])] = str(obj["course"])
+    app_path = logs_dir / "app.jsonl"
+    if not app_path.exists():
+        return
+    for line in app_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if "review_images" not in line:
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        uid = str(obj.get("upload_id") or "")
+        course = obj.get("course") or uid_course.get(uid)
+        for m in re.findall(r"review_images[/\\]+([A-Za-z0-9_.-]+)", line):
+            rel = f"review_images/{m}"
+            if course:
+                img_course.setdefault(rel, str(course))
+                img_course.setdefault(m, str(course))
+
+
+def _draft_rows_for_image(
+    img_path: Path,
+    course: str,
+    roster: list[tuple[str, int]],
+    base_cfg: dict[str, Any],
+    model: str,
+    resolved_rows: list[dict[str, Any]],
+    *,
+    provider: Optional[Any] = None,
+) -> list[dict[str, Any]]:
+    """Run one Gemini read + matcher pass to pre-fill draft expected rows (verified: false)."""
+    base_ocr = copy.deepcopy(((base_cfg or {}).get("attendance") or {}).get("ocr") or {})
+    ocr_cfg = _base_direct_gemini_cfg(base_ocr, model, temperature=None)
+    prep_cfg = ocr_cfg.get("preprocess") or {}
+    raw_bytes = img_path.read_bytes()
+    img_bytes = prepare(
+        raw_bytes,
+        orient=prep_cfg.get("orient", True),
+        deskew=prep_cfg.get("deskew", True),
+        contrast=prep_cfg.get("contrast", "mild"),
+        max_side_px=int(prep_cfg.get("max_side_px", 2000)),
+        strip_exif=prep_cfg.get("strip_exif", True),
+    )
+    prov = provider if provider is not None else build_provider(ocr_cfg)
+    ocr_rows = prov.read(img_bytes, roster=[n for n, _ in roster])
+    match_cfg = copy.deepcopy(((base_cfg or {}).get("attendance") or {}).get("match") or {})
+    match_cfg["learn_aliases"] = False
+    matcher = build_matcher(match_cfg, alias_lookup=None)
+    matcher.reset()
+    return _format_draft_rows(img_path, course, roster, ocr_rows, matcher, ocr_cfg, resolved_rows)
+
+
+def _format_draft_rows(
+    img_path: Path,
+    course: str,
+    roster: list[tuple[str, int]],
+    ocr_rows: list[OcrRow],
+    matcher: Any,
+    ocr_cfg: dict[str, Any],
+    resolved_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    ws = _MemoryWS(max([r for _, r in roster], default=50) + 10)
+    sess = SimpleNamespace(
+        course=course, session_num=1, session_col="D", type_col=None, roster=roster,
+        allowed_attendance=list(DEFAULT_ALLOWED_VALUES), allowed_types=[],
+        sheet_id="draft_sheet", tab="Draft", get_worksheet=lambda: ws,
+    )
+    summary = RunSummary(upload_id="eval_draft", course=course, session="1", dry_run=True)
+    rq = _EvalReviewQueue()
+    by_paper = {str(r.get("paper_text") or "").strip().lower(): r for r in resolved_rows if r.get("paper_text")}
+    out: list[dict[str, Any]] = []
+    min_conf = float(ocr_cfg.get("min_confidence", 0.75))
+    for ocr_row in ocr_rows:
+        before = len(rq.items)
+        att_cell, _, _ = _process_ocr_row(
+            ocr_row=ocr_row, matcher=matcher, session_info=sess, course=course,
+            session_num=1, session_type=None, min_conf=min_conf, upload_id="eval_draft",
+            image_path=str(img_path), review_queue=rq, summary=summary,
+            col_data=ws.col_values(4), session_col="D", type_col=None,
+            allowed_attendance=sess.allowed_attendance, force=False, type_col_data=[],
+        )
+        if not att_cell and len(rq.items) == before:
+            continue
+        resolved = by_paper.get(ocr_row.raw_name.strip().lower())
+        if resolved:
+            out.append(dict(resolved))
+        elif att_cell is not None:
+            out.append({
+                "student": att_cell.roster_name, "mark": att_cell.new_value,
+                "paper_text": ocr_row.raw_name, "draft_status": "auto",
+            })
+        else:
+            last_it = rq.items[-1]
+            top3 = last_it.get("top3") or []
+            cand = top3[0].get("roster_name") if top3 else ocr_row.matched_roster_name
+            out.append({
+                "student": cand,
+                "mark": _canonical_mark(ocr_row.status_mark or "Present") if ocr_row.status_mark is not None else None,
+                "paper_text": ocr_row.raw_name,
+                "draft_status": f"CHECK:{last_it.get('reason_code', 'REVIEW')}",
+            })
+    return out
+
+
+def _unique_image_entries(
+    images_dir: Path,
+    img_course: dict[str, str],
+    img_resolved: dict[str, list[dict[str, Any]]],
+    rosters: dict[str, list[tuple[str, int]]],
+) -> tuple[list[tuple[Path, str, str, list[dict[str, Any]]]], int]:
+    """Return deduplicated (path, rel, course, merged_resolved) entries + skipped count."""
+    by_digest: dict[str, dict[str, Any]] = {}
+    skipped = 0
+    for p in sorted(images_dir.glob("*")):
+        if not _is_real_image(p):
+            skipped += 1
+            continue
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()[:12]
+        rel = f"{images_dir.as_posix()}/{p.name}"
+        hits = img_resolved.get(rel) or img_resolved.get(p.name) or []
+        if digest in by_digest:
+            skipped += 1
+            by_digest[digest]["resolved"].extend(hits)
+            continue
+        course = img_course.get(rel) or img_course.get(p.name) or ""
+        if course not in rosters:
+            skipped += 1
+            continue
+        by_digest[digest] = {"path": p, "rel": rel, "course": course, "resolved": list(hits)}
+    entries = [(v["path"], v["rel"], v["course"], v["resolved"]) for v in by_digest.values()]
+    return entries, skipped
+
+
+def prefill_draft_cases(
+    *,
+    base_cfg: dict[str, Any],
+    images_dir: Path = Path("review_images"),
+    review_dir: str = "review_queue",
+    logs_dir: Path = Path("logs"),
+    rosters_path: Path = DEFAULT_ROSTERS_PATH,
+    out_path: Path = DEFAULT_DRAFT_PATH,
+    model: str = "gemini-3.8-flash",
+    max_cases: Optional[int] = None,
+    provider_factory: Optional[Any] = None,
+) -> tuple[int, int, int]:
+    """Scan unique real photos, infer course + roster, and pre-fill ``cases.draft.yaml``."""
+    rosters = load_shared_rosters(rosters_path)
+    img_course, img_resolved = _resolve_course_and_resolved(review_dir, logs_dir)
+    entries, skipped = _unique_image_entries(images_dir, img_course, img_resolved, rosters)
+    if max_cases is not None:
+        entries = entries[:max_cases]
+
+    cases_out: list[dict[str, Any]] = []
+    total_rows = 0
+    for p, rel, course, resolved_hits in entries:
+        prov = provider_factory(course) if provider_factory is not None else None
+        rows = _draft_rows_for_image(
+            p, course, rosters[course], base_cfg, model,
+            resolved_hits, provider=prov,
+        )
+        total_rows += len(rows)
+        cases_out.append({
+            "id": f"{course}_{p.stem[:10]}",
+            "image": rel,
+            "course": course,
+            "verified": False,
+            "note": f"Pre-filled by {model}; check paper_text & CHECK:* rows against photo, fix mistakes, then set verified: true.",
+            "expected": rows,
+        })
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    header = (
+        "# OCR eval draft pre-filled with Gemini + shared rosters (eval/ocr/rosters.yaml).\n"
+        "# Contains student names and photo paths — NEVER commit.\n"
+        "# Check each entry against its photo, fix any wrong student/mark (especially draft_status: CHECK:*),\n"
+        "# set verified: true, and copy confirmed cases into eval/ocr/cases.yaml.\n"
+    )
+    out_path.write_text(header + yaml.safe_dump({"cases": cases_out}, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return len(cases_out), total_rows, skipped
+
+
 def format_report_table(reports: list[ConfigReport], title: str = "OCR Evaluation Results") -> str:
     lines = [
         f"\n{title}",
@@ -778,9 +1050,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Offline / live end-to-end OCR evaluation harness.")
     ap.add_argument("--config", default="config/attendance.yaml", help="Path to attendance.yaml")
     ap.add_argument("--cases", default=str(DEFAULT_CASES_PATH), help="Path to eval cases YAML")
-    ap.add_argument("--draft-out", default=str(DEFAULT_DRAFT_PATH), help="Output path for --bootstrap")
-    ap.add_argument("--review-dir", default="review_queue", help="ReviewQueue dir for --bootstrap")
+    ap.add_argument("--rosters", default=str(DEFAULT_ROSTERS_PATH), help="Path to shared per-course rosters YAML")
+    ap.add_argument("--draft-out", default=str(DEFAULT_DRAFT_PATH), help="Output path for --bootstrap / --prefill-draft")
+    ap.add_argument("--review-dir", default="review_queue", help="ReviewQueue dir for --bootstrap / --prefill-draft")
+    ap.add_argument("--images-dir", default="review_images", help="Images dir for --prefill-draft")
+    ap.add_argument("--prefill-model", default="gemini-3.8-flash", help="Gemini model used by --prefill-draft")
     ap.add_argument("--bootstrap", action="store_true", help="Write draft unverified cases from resolved review items")
+    ap.add_argument("--prefill-draft", action="store_true", help="Run one Gemini read on unique real images to pre-fill draft expected rows")
     ap.add_argument("--live", action="store_true", help="Run live API evaluations (calls client.models.list() first)")
     ap.add_argument("--include-unverified", action="store_true", help="Include verified:false cases (reported separately with warning)")
     ap.add_argument("--max-cases", type=int, default=None, help="Limit number of cases evaluated")
@@ -800,10 +1076,28 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     base_cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8")) or {}
+    if args.prefill_draft:
+        _load_env_if_present()
+        n_cases, n_rows, n_skipped = prefill_draft_cases(
+            base_cfg=base_cfg,
+            images_dir=Path(args.images_dir),
+            review_dir=args.review_dir,
+            rosters_path=Path(args.rosters),
+            out_path=Path(args.draft_out),
+            model=args.prefill_model,
+            max_cases=args.max_cases,
+        )
+        print(
+            f"Pre-filled {n_cases} draft case(s) ({n_rows} proposed row(s); skipped {n_skipped} dummy/duplicate/unmapped image(s)) "
+            f"to {args.draft_out} using shared rosters ({args.rosters})."
+        )
+        return 0
+
     verified, unverified, total_in_file = load_cases(
         Path(args.cases),
         include_unverified=args.include_unverified,
         max_cases=args.max_cases,
+        rosters_path=Path(args.rosters),
     )
 
     if not args.live:
@@ -815,6 +1109,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"No runnable cases found in {args.cases} (verified={len(verified)}, total={total_in_file}). Run --bootstrap or confirm cases first.")
         return 1
 
+    _load_env_if_present()
     print("Checking available models via client.models.list()...")
     available = list_available_gemini_models()
     base_configs, skipped = build_candidate_configs(base_cfg, available_models=available)
