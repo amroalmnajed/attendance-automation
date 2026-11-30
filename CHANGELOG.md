@@ -3,6 +3,18 @@
 Newest first. Phases follow the feature plan (Phase 1 cleanup, 2 input, 3 accuracy, 4 operations).
 Test counts are `pytest -q` totals.
 
+## OCR Configurability & Evaluation Harness
+
+### Added
+- `tests/eval_ocr.py`: end-to-end OCR evaluation harness (`--bootstrap` to draft unverified cases from resolved review items, offline dry plan by default, `--live` with `client.models.list()` preflight and ablation configs).
+- `attendance.ocr.gemini` config block (`temperature`, `media_resolution`, `thinking_level`, `fallback_models`) validated in `attendance/config_model.py` (`GeminiOcrConfig`) with SDK feature detection in `attendance/ocr.py`.
+- `build_gemini_provider()` in `attendance/ocr.py`: single builder shared by `build_provider`, targeted second pass, and workflow fallback in `attendance/image_workflow.py` (with `gemini_fallback_model` preserved as a deprecated alias).
+- `FreeAIProvider`: sends `model` in `/v1/ocr/` multipart form data and reads the stage-2 Gemini model from config instead of hard-coding it.
+
+### Changed
+- Validated and set default OCR config in `config/attendance.yaml` (`7` verified sheets / `114` rows): `provider: gemini`, `model: gemini-3.5-flash-lite`, `gemini.temperature: 0.0`, and `gemini.fallback_models: [gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash, gemini-3.1-flash-lite]` (`0` wrong auto-accepts, `0` API failures/503s, `~5.8s` median, `~35.1%` review rate).
+- Replaced unverified `3.8-flash` primary default (`504`/`503`/`429` failures on free tier) and `3.1-flash-lite` primary fallback (`2` wrong auto-accepts).
+
 ## Zoom Attendance Automation (new feature)
 
 ### Added

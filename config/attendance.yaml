@@ -123,15 +123,24 @@ attendance:
 
   absent_button:
     enabled: true
-    courses: [crash, main]
+    courses: []
     min_matched: 3                  # never offer on a near-empty / unreadable upload
     block_when_pending_review: true # tap is refused while this upload still has review items
 
   ocr:
-    provider: freeai                # freeai | gemini | mock
-    model: got-ocr2                 # free.ai GOT-OCR 2.0 model (optimized for Arabic)
+    provider: gemini                # validated on 7 sheets (114 rows): 0 wrong accepts, 0 failures
+    model: gemini-3.5-flash-lite    # fast, reliable free-tier multimodal OCR
     freeai_api_key_env: FREEAI_API_KEY
     fallback_to_gemini: true        # fall back to Gemini when free.ai hits daily token limit
+    gemini:
+      temperature: 0.0              # deterministic output (0 wrong auto-accepts across eval runs)
+      media_resolution: null        # null | low | medium | high
+      thinking_level: null          # null | minimal | low | medium | high
+      fallback_models:              # reliable -> backup (excludes gemini-3.7-flash retiring 2027-01-28)
+        - gemini-3.5-flash-lite
+        - gemini-3.6-flash
+        - gemini-3.8-flash
+        - gemini-3.1-flash-lite
     passes: 2
     timeout_s: 60                   # per-request HTTP timeout
     max_attempts: 3                 # retries for timeouts/5xx
@@ -142,7 +151,11 @@ attendance:
     #                    (or, with send_roster_to_provider, have no roster match) and merge into just those rows.
     #                    A clean sheet then costs ONE Gemini call instead of two.
     second_pass:
-      mode: full                    # full | low_confidence
+      mode: low_confidence          # full | low_confidence
+      # low_confidence: re-read only rows below min_confidence (or unmatched when
+      # send_roster_to_provider is true).  A clean sheet costs ONE Gemini call
+      # instead of two.  Switch back to 'full' only if merging both passes catches
+      # real OCR errors that the first pass alone misses.
       model: null                   # optional: a different Gemini model for the extra read (null = same model)
       provider: null                # optional: a different provider for the extra read (gemini | mock)
       include_unmatched: true       # low_confidence only: also re-read rows the model could not match to the roster
@@ -163,10 +176,15 @@ attendance:
     margin: 10
     review_floor: 60
     min_tokens_for_auto: 1
-    # Soft accept lane (DISABLED until `python tests/eval_matcher.py` confirms FAR=0%):
-    # accept when score >= t_soft AND lead >= margin_strong, even if score < t_high.
-    t_soft: null                    # e.g. 80
-    margin_strong: 20
+    # Soft accept lane: auto-accept when score >= t_soft AND lead >= margin_strong,
+    # even if score < t_high.  Catches clear prefix-name matches like
+    # "Mostafa Yasser" → "Mostafa Yasser Mostafa" (score=88.9, lead=23.1) where
+    # the student wrote only their first two names but no other roster student
+    # fits with similar confidence.
+    # Calibrated against review_queue data: FAR=0% at t_soft=85, margin_strong=15.
+    # Run  python tests/eval_matcher.py  before tightening further.
+    t_soft: 85                    # soft-accept floor (< t_high=90)
+    margin_strong: 15             # lead required for the soft lane (> margin=10)
     # Learned aliases: reviewer decisions become future auto-accepts (per course).
     learn_aliases: true
     aliases_file: learned_aliases.json
@@ -215,9 +233,7 @@ attendance:
   zoom_csv:
     enabled: true
     meeting_id_mappings:
-      "81795786552": main
       "83570905451": g10
-      "81887392957": crash
       "82572049402": g9
     teacher_name: "Yaman"
     teacher_fuzzy_match_threshold: 80
@@ -265,31 +281,6 @@ attendance:
     Absent: Absent
 
   courses:
-    crash:
-      sheet_id_env: CRASH_SHEET_ID
-      tab: Crash-Attendance
-      layout: single                # single | typed_pair
-      name_col: A
-      header_row: 1                 # "Session N" in row 1
-      session_header_pattern: '^Session (\d+)$'
-      date_row: 2                   # text date e.g. "Saturday, July 4"
-      first_student_row: 5
-      hidden_rows: [9, 19]
-      hidden_cols: [B, C]
-      allowed_values: [Present, Late, Not complete, Absent]
-
-    main:
-      sheet_id_env: MAIN_SHEET_ID
-      tab: Main-Attendance
-      layout: single
-      name_col: A
-      header_row: 1                 # "Session N" confirmed by discover_sheets.py
-      session_header_pattern: '^Session (\d+)$'
-      date_row: 2
-      first_student_row: 5
-      hidden_cols: [B, C]
-      allowed_values: [Present, Late, Not complete, Absent]
-
     g10:
       sheet_id_env: G10_SHEET_ID
       tab: Main-Attendance

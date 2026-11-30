@@ -166,8 +166,8 @@ def check_existing(
                 v = col_vals[row_idx - 1]
                 if v and str(v).strip():
                     return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("writer_swallowed", extra={"error": str(exc)})
 
     try:
         all_vals = ws.get_all_values()
@@ -177,8 +177,8 @@ def check_existing(
                 row_vals = all_vals[row_idx - 1]
                 if any(v and str(v).strip() for v in row_vals):
                     return True
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("writer_swallowed", extra={"error": str(exc)})
 
     return False
 
@@ -714,7 +714,6 @@ def install(app, load_cfg: Callable[[], dict], interval: int = 300) -> bool:
                 """Retry a dead-letter item by re-attempting the write."""
                 try:
                     from attendance.session_resolver import resolve
-                    from attendance.db import get_session, Course, Session, Student
 
                     # Reconstruct session from item
                     course_key = item["course"]
