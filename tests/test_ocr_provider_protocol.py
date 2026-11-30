@@ -1,6 +1,7 @@
 """T14 — OcrProvider protocol + FreeAIProvider + FreeAI-to-Gemini fallback.
 
-Mocks the OpenAI SDK entirely so no free.ai API key is needed to run the tests.
+Mocks requests.post and the Gemini structuring helper so no API keys are
+needed to run the tests.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from attendance.ocr import (
     OcrRow,
     OcrUnavailableError,
     build_provider,
+    _gemini_structure_ocr_text,
 )
 
 
@@ -78,34 +80,36 @@ def test_build_provider_unknown_raises():
 
 # ─── 3. FreeAIProvider ──────────────────────────────────────────────────────
 
-def _make_openai_response(content: str):
-    """Build a minimal OpenAI-compatible chat completion response."""
-    msg = SimpleNamespace(content=content, role="assistant")
-    choice = SimpleNamespace(message=msg, index=0, finish_reason="stop")
-    return SimpleNamespace(choices=[choice], usage=SimpleNamespace(total_tokens=100))
+def _make_requests_response(text: str = "", json_data: dict | None = None, status_code: int = 200):
+    """Build a minimal requests.Response-like object."""
+    resp = MagicMock()
+    resp.ok = 200 <= status_code < 300
+    resp.status_code = status_code
+    resp.text = text
+    if json_data is not None:
+        resp.json.return_value = json_data
+    else:
+        resp.json.side_effect = ValueError("not json")
+    return resp
+
+
+_SAMPLE_ROWS = [
+    OcrRow(raw_name="Ahmed Hassan", status_mark="P", confidence=0.95, row_index=1,
+           bounding_box=None),
+    OcrRow(raw_name="Sara Mohamed", status_mark=None, confidence=0.90, row_index=2,
+           bounding_box=None),
+]
 
 
 def test_freeai_read_returns_ocr_rows(monkeypatch):
-    """FreeAIProvider.read should return OcrRow objects from the API response."""
+    """FreeAIProvider.read should return OcrRow objects via the two-stage pipeline."""
     monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
 
-    response_json = json.dumps([
-        {"raw_name": "Ahmed Hassan", "status_mark": "P", "confidence": 0.95, "row_index": 1,
-         "bounding_box": [0.1, 0.05, 0.15, 0.95]},
-        {"raw_name": "Sara Mohamed", "status_mark": None, "confidence": 0.90, "row_index": 2,
-         "bounding_box": [0.16, 0.05, 0.19, 0.95]},
-    ])
-
-    fake_response = _make_openai_response(response_json)
-    fake_client = MagicMock()
-    fake_client.chat.completions.create.return_value = fake_response
-
-    fake_openai_mod = MagicMock()
-    fake_openai_mod.OpenAI.return_value = fake_client
-    monkeypatch.setitem(sys.modules, "openai", fake_openai_mod)
+    fake_resp = _make_requests_response(text="Ahmed Hassan P\nSara Mohamed")
+    monkeypatch.setattr("attendance.ocr._requests.post", lambda *a, **kw: fake_resp)
+    monkeypatch.setattr("attendance.ocr._gemini_structure_ocr_text", lambda *a, **kw: _SAMPLE_ROWS)
 
     p = FreeAIProvider()
-    p._client = None  # force re-init
     rows = p.read(b"\xff\xd8\xff")  # fake JPEG bytes
 
     assert len(rows) == 2
@@ -115,43 +119,82 @@ def test_freeai_read_returns_ocr_rows(monkeypatch):
     assert 0.0 <= rows[0].confidence <= 1.0
 
 
-def test_freeai_token_limit_raises_unavailable(monkeypatch):
-    """When free.ai returns 429, FreeAIProvider must raise OcrUnavailableError."""
+def test_freeai_read_uses_json_body_text(monkeypatch):
+    """When /v1/ocr/ returns JSON with a 'text' key, that text is used for structuring."""
     monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
 
-    # Create an exception that looks like a 429
-    exc_429 = Exception("Error code: 429 - rate limit exceeded, token quota exhausted")
-    exc_429.status_code = 429
+    captured = {}
+    def _fake_structure(raw_text, roster, **kw):
+        captured["raw_text"] = raw_text
+        return _SAMPLE_ROWS
 
-    fake_client = MagicMock()
-    fake_client.chat.completions.create.side_effect = exc_429
+    fake_resp = _make_requests_response(
+        json_data={"text": "Mohamed Ali\nSara Ahmed"},
+        status_code=200,
+    )
+    monkeypatch.setattr("attendance.ocr._requests.post", lambda *a, **kw: fake_resp)
+    monkeypatch.setattr("attendance.ocr._gemini_structure_ocr_text", _fake_structure)
 
-    fake_openai_mod = MagicMock()
-    fake_openai_mod.OpenAI.return_value = fake_client
-    monkeypatch.setitem(sys.modules, "openai", fake_openai_mod)
+    FreeAIProvider().read(b"\xff\xd8\xff")
+    assert captured["raw_text"] == "Mohamed Ali\nSara Ahmed"
 
-    p = FreeAIProvider()
-    p._client = None
+
+def test_freeai_token_limit_429_raises_unavailable(monkeypatch):
+    """HTTP 429 from free.ai must raise OcrUnavailableError (token limit)."""
+    monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
+
+    fake_resp = _make_requests_response(status_code=429, text="rate limit exceeded, token quota exhausted")
+
+    def _fake_post(*a, **kw):
+        err = Exception("Error code: 429 — rate limit exceeded, token quota exhausted")
+        err.status_code = 429  # type: ignore[attr-defined]
+        raise err
+
+    monkeypatch.setattr("attendance.ocr._requests.post", _fake_post)
+
     with pytest.raises(OcrUnavailableError, match="token limit"):
-        p.read(b"\xff\xd8\xff")
+        FreeAIProvider(max_attempts=1).read(b"\xff\xd8\xff")
+
+
+def test_freeai_token_limit_402_raises_unavailable(monkeypatch):
+    """HTTP 402 (free.ai quota exhausted) must raise OcrUnavailableError immediately."""
+    monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
+
+    def _fake_post(*a, **kw):
+        err = Exception("Error code: 402 — daily token pool exhausted")
+        err.status_code = 402  # type: ignore[attr-defined]
+        raise err
+
+    monkeypatch.setattr("attendance.ocr._requests.post", _fake_post)
+
+    with pytest.raises(OcrUnavailableError, match="token limit"):
+        FreeAIProvider(max_attempts=1).read(b"\xff\xd8\xff")
 
 
 def test_freeai_empty_response_raises_unavailable(monkeypatch):
-    """Empty response from free.ai must raise OcrUnavailableError."""
+    """Empty response body from free.ai must raise OcrUnavailableError."""
     monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
 
-    fake_response = _make_openai_response("")
-    fake_client = MagicMock()
-    fake_client.chat.completions.create.return_value = fake_response
+    fake_resp = _make_requests_response(text="", status_code=200)
+    monkeypatch.setattr("attendance.ocr._requests.post", lambda *a, **kw: fake_resp)
 
-    fake_openai_mod = MagicMock()
-    fake_openai_mod.OpenAI.return_value = fake_client
-    monkeypatch.setitem(sys.modules, "openai", fake_openai_mod)
-
-    p = FreeAIProvider()
-    p._client = None
     with pytest.raises(OcrUnavailableError, match="empty response"):
-        p.read(b"\xff\xd8\xff")
+        FreeAIProvider().read(b"\xff\xd8\xff")
+
+
+def test_freeai_non_quota_error_raises_unavailable(monkeypatch):
+    """A non-quota API error (e.g. 500) must raise OcrUnavailableError, not propagate raw."""
+    monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
+
+    def _fake_post(*a, **kw):
+        err = Exception("Error code: 500 — internal server error")
+        err.status_code = 500  # type: ignore[attr-defined]
+        raise err
+
+    monkeypatch.setattr("attendance.ocr._requests.post", _fake_post)
+
+    with pytest.raises(OcrUnavailableError, match="Free.ai OCR failed"):
+        FreeAIProvider(max_attempts=1).read(b"\xff\xd8\xff")
 
 
 # ─── 4. FreeAI → Gemini image workflow fallback ────────────────────────────────────

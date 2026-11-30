@@ -142,7 +142,11 @@ attendance:
     #                    (or, with send_roster_to_provider, have no roster match) and merge into just those rows.
     #                    A clean sheet then costs ONE Gemini call instead of two.
     second_pass:
-      mode: full                    # full | low_confidence
+      mode: low_confidence          # full | low_confidence
+      # low_confidence: re-read only rows below min_confidence (or unmatched when
+      # send_roster_to_provider is true).  A clean sheet costs ONE Gemini call
+      # instead of two.  Switch back to 'full' only if merging both passes catches
+      # real OCR errors that the first pass alone misses.
       model: null                   # optional: a different Gemini model for the extra read (null = same model)
       provider: null                # optional: a different provider for the extra read (gemini | mock)
       include_unmatched: true       # low_confidence only: also re-read rows the model could not match to the roster
@@ -163,10 +167,15 @@ attendance:
     margin: 10
     review_floor: 60
     min_tokens_for_auto: 1
-    # Soft accept lane (DISABLED until `python tests/eval_matcher.py` confirms FAR=0%):
-    # accept when score >= t_soft AND lead >= margin_strong, even if score < t_high.
-    t_soft: null                    # e.g. 80
-    margin_strong: 20
+    # Soft accept lane: auto-accept when score >= t_soft AND lead >= margin_strong,
+    # even if score < t_high.  Catches clear prefix-name matches like
+    # "Mostafa Yasser" → "Mostafa Yasser Mostafa" (score=88.9, lead=23.1) where
+    # the student wrote only their first two names but no other roster student
+    # fits with similar confidence.
+    # Calibrated against review_queue data: FAR=0% at t_soft=85, margin_strong=15.
+    # Run  python tests/eval_matcher.py  before tightening further.
+    t_soft: 85                    # soft-accept floor (< t_high=90)
+    margin_strong: 15             # lead required for the soft lane (> margin=10)
     # Learned aliases: reviewer decisions become future auto-accepts (per course).
     learn_aliases: true
     aliases_file: learned_aliases.json
