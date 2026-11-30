@@ -64,6 +64,7 @@ config/variant_suggestions.json
 .temp/
 
 review_queue_backup/
+eval/
 
 # Local CLI helper
 powershell.cmd
