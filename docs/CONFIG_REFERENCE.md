@@ -210,6 +210,11 @@ OCR configuration.
 | model | string | got-ocr2 | Model name |
 | freeai_api_key_env | string | FREEAI_API_KEY | Environment variable for API key |
 | fallback_to_gemini | boolean | true | Fallback to Gemini on token limit |
+| gemini_fallback_model | string | null | *Deprecated* alias for `gemini.fallback_models[0]` |
+| gemini.temperature | float\|null | 0.0 | Sampling temperature (`null` = omit, uses SDK default 1.0) |
+| gemini.media_resolution | string\|null | null | Multimodal vision token cap: `low`, `medium`, `high`, or `null` |
+| gemini.thinking_level | string\|null | null | Gemini thinking level: `minimal`, `low`, `medium`, `high`, or `null` |
+| gemini.fallback_models | list\|null | [...] | Ordered Gemini model fallback list |
 | passes | integer | 2 | Number of OCR passes |
 | timeout_s | integer | 60 | Request timeout (seconds) |
 | max_attempts | integer | 3 | Maximum retry attempts |

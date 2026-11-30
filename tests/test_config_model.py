@@ -9,6 +9,7 @@ from attendance.config_model import (
     ConfigError,
     CourseConfig,
     FullConfig,
+    GeminiOcrConfig,
     HealthConfig,
     OcrConfig,
     RemindersConfig,
@@ -117,3 +118,55 @@ def test_extra_keys_allowed_for_forward_compatibility():
     }
     cfg = validate_cfg(raw)
     assert cfg.core.app.future_key == 12345
+
+
+def test_gemini_ocr_config_defaults_and_valid_values():
+    g_default = GeminiOcrConfig()
+    assert g_default.temperature == 0.0
+    assert g_default.media_resolution is None
+    assert g_default.thinking_level is None
+    assert g_default.fallback_models is None
+
+    g = GeminiOcrConfig(
+        temperature=None,
+        media_resolution="HIGH",
+        thinking_level="Minimal",
+        fallback_models=["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+    )
+    assert g.temperature is None
+    assert g.fallback_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+
+    cfg = validate_cfg({
+        "attendance": {
+            "ocr": {
+                "provider": "gemini",
+                "model": "gemini-3.8-flash",
+                "gemini": {
+                    "temperature": 1.0,
+                    "media_resolution": "medium",
+                    "thinking_level": "low",
+                    "fallback_models": ["gemini-3.8-flash"],
+                },
+            }
+        }
+    })
+    assert cfg.attendance.ocr.gemini is not None
+    assert cfg.attendance.ocr.gemini.temperature == 1.0
+
+
+@pytest.mark.parametrize("bad_temp", [-0.1, 2.1])
+def test_gemini_ocr_config_invalid_temperature_raises(bad_temp):
+    with pytest.raises(Exception, match="temperature"):
+        GeminiOcrConfig(temperature=bad_temp)
+
+
+@pytest.mark.parametrize("bad_mr", ["ultra", "none", ""])
+def test_gemini_ocr_config_invalid_media_resolution_raises(bad_mr):
+    with pytest.raises(Exception, match="media_resolution"):
+        GeminiOcrConfig(media_resolution=bad_mr)
+
+
+@pytest.mark.parametrize("bad_tl", ["extreme", "off", ""])
+def test_gemini_ocr_config_invalid_thinking_level_raises(bad_tl):
+    with pytest.raises(Exception, match="thinking_level"):
+        GeminiOcrConfig(thinking_level=bad_tl)
