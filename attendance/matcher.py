@@ -409,7 +409,14 @@ class Matcher:
         token_count = len(query.split())
 
         accepts = (
-            best_base >= self.t_high
+            (
+                best_base >= self.t_high
+                or (
+                    self.t_soft is not None
+                    and best_base >= self.t_soft
+                    and lead >= self.margin_strong
+                )
+            )
             and lead >= self.margin
             and token_count >= self.min_tokens_for_auto
             and not collision
