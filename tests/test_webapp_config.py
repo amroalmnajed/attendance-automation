@@ -107,26 +107,31 @@ class TestCourses:
         assert len(COURSES) > 0
 
     def test_courses_contains_expected_keys_or_yaml_keys(self) -> None:
-        """COURSES must contain at least the canonical keys OR whatever the YAML defines."""
+        """COURSES must match attendance.courses in YAML and omit finished courses."""
         from webapp.config import COURSES, _CONFIG_YAML  # noqa: PLC0415
 
         if _CONFIG_YAML.exists():
             # When YAML exists, all its keys must appear in COURSES
             import yaml  # noqa: PLC0415
 
-            with _CONFIG_YAML.open() as fh:
+            with _CONFIG_YAML.open(encoding="utf-8") as fh:
                 raw = yaml.safe_load(fh) or {}
-            yaml_keys = set(raw.get("courses", {}).keys())
-            if yaml_keys:
-                assert yaml_keys == set(COURSES.keys()), (
-                    f"COURSES keys {set(COURSES.keys())} don't match YAML keys {yaml_keys}"
-                )
-        else:
-            # Fallback: must contain the four known course keys
-            fallback = {"crash", "main", "g9", "g10"}
-            assert fallback.issubset(set(COURSES.keys())), (
-                f"Fallback keys missing from COURSES: {fallback - set(COURSES.keys())}"
+            yaml_keys = set(raw.get("attendance", {}).get("courses", {}).keys())
+            assert yaml_keys == set(COURSES.keys()), (
+                f"COURSES keys {set(COURSES.keys())} don't match YAML keys {yaml_keys}"
             )
+            assert "crash" not in COURSES
+            assert "main" not in COURSES
+        else:
+            assert COURSES == {}
+
+    def test_missing_yaml_returns_empty_and_sets_config_error(self, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import webapp.config as cfg_mod  # noqa: PLC0415
+
+        missing = tmp_path / "missing.yaml"
+        monkeypatch.setattr(cfg_mod, "_CONFIG_YAML", missing)
+        assert cfg_mod._load_courses() == {}
+        assert cfg_mod.CONFIG_ERROR and "not found" in cfg_mod.CONFIG_ERROR
 
     def test_courses_values_are_course_config_instances(self) -> None:
         from webapp.config import COURSES, CourseConfig  # noqa: PLC0415

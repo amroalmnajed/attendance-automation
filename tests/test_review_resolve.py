@@ -54,7 +54,7 @@ def _make_fake_session() -> MagicMock:
     sess.type_col = None
     sess.roster = [("Test Student", 5)]
     sess.allowed_attendance = ["Present", "Late", "Not complete", "Absent"]
-    sess.course = "crash"
+    sess.course = "demo_course"
     sess.sheet_id = "test_sheet"
     sess.tab = "tab"
     return sess
@@ -63,7 +63,7 @@ def _make_fake_session() -> MagicMock:
 def _enqueue_item(rq: ReviewQueue, upload_id: str, raw_name: str = "Test Name") -> str:
     return rq.enqueue(
         upload_id=upload_id,
-        course="crash",
+        course="demo_course",
         session=1,
         image_ref="review_images/test.jpg",
         ocr_row=_make_ocr_row(raw_name),
@@ -217,7 +217,7 @@ def test_review_resolve_learns_alias_after_successful_write():
 
         # Alias was persisted
         store = AliasStore(path=alias_path)
-        assert store.lookup("crash", raw_name) == "Mohamed Ali Salem"
+        assert store.lookup("demo_course", raw_name) == "Mohamed Ali Salem"
     finally:
         _cleanup_temp_dir(tmpdir)
 
@@ -235,7 +235,7 @@ def test_review_enqueue_logs_and_stores_explicit_reason(caplog):
         with caplog.at_level(logging.INFO):
             item_id = rq.enqueue(
                 upload_id="test_explicit_reason",
-                course="crash",
+                course="demo_course",
                 session=1,
                 image_ref="img.jpg",
                 ocr_row=ocr_row,

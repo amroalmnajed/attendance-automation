@@ -459,12 +459,12 @@ def test_archive_csv():
 def test_get_course_for_meeting_id():
     """Test get_course_for_meeting_id handles both str and int keys transparently."""
     mappings = {
-        81795786552: "main",      # int key (typical YAML parsing)
+        81795786552: "g9",        # int key (typical YAML parsing)
         "83570905451": "g10",     # str key
     }
     # Look up int key with str and int
-    assert get_course_for_meeting_id(mappings, "81795786552") == "main"
-    assert get_course_for_meeting_id(mappings, 81795786552) == "main"
+    assert get_course_for_meeting_id(mappings, "81795786552") == "g9"
+    assert get_course_for_meeting_id(mappings, 81795786552) == "g9"
 
     # Look up str key with str and int
     assert get_course_for_meeting_id(mappings, "83570905451") == "g10"
@@ -481,10 +481,10 @@ def test_save_meeting_id_mapping():
     with tempfile.TemporaryDirectory() as tmpdir:
         config_path = Path(tmpdir) / "config.yaml"
         # Seed with an existing int key (as YAML safe_load would produce)
-        config_path.write_text("attendance:\n  zoom_csv:\n    meeting_id_mappings:\n      81795786552: main\n")
+        config_path.write_text("attendance:\n  zoom_csv:\n    meeting_id_mappings:\n      81795786552: g9\n")
 
         # Saving an already existing meeting_id (even as string) shouldn't duplicate it
-        save_meeting_id_mapping("81795786552", "main", str(config_path))
+        save_meeting_id_mapping("81795786552", "g9", str(config_path))
 
         # Saving a new meeting_id
         save_meeting_id_mapping("123456789", "g10", str(config_path))
@@ -493,7 +493,7 @@ def test_save_meeting_id_mapping():
             cfg = yaml.safe_load(f)
         mappings = cfg["attendance"]["zoom_csv"]["meeting_id_mappings"]
         assert mappings["123456789"] == "g10"
-        assert get_course_for_meeting_id(mappings, "81795786552") == "main"
+        assert get_course_for_meeting_id(mappings, "81795786552") == "g9"
 
 
 # ─── Decision log tests ─────────────────────────────────────────────────────
