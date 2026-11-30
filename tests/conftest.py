@@ -85,14 +85,13 @@ def _restore_courses():
 
 
 @pytest.fixture(autouse=True)
-def _setup_ocr_corrections_table():
-    """Ensure ocr_corrections table exists for tests that use OCR corrections."""
-    from attendance import db
-    from attendance.ocr_corrections import Base
-
-    engine = db.get_engine()
-    Base.metadata.create_all(engine)
+def _restore_variant_tables():
+    """normalizer caches name_variants.yaml process-wide; restore after each test."""
+    from attendance import normalizer
+    saved_table = normalizer._variants_table
+    saved_phrases = list(normalizer._phrase_table)
     try:
         yield
     finally:
-        Base.metadata.drop_all(engine)
+        normalizer._variants_table = saved_table
+        normalizer._phrase_table = saved_phrases

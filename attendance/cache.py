@@ -44,7 +44,7 @@ class CacheEntry(Base):
     value: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON-encoded value
     value_bytes: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)  # Pickle-encoded for complex objects
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now(timezone.utc), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     hit_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     miss_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -97,9 +97,13 @@ class CacheBackend:
                 self._miss_count += 1
                 return None
 
-            # Check expiration
-            if entry.expires_at and entry.expires_at < datetime.now(timezone.utc):
-                return None
+            # Check expiration (SQLite strips tzinfo on DateTime columns)
+            if entry.expires_at is not None:
+                expires_at = entry.expires_at
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if expires_at < datetime.now(timezone.utc):
+                    return None
 
             # Record hit
             entry.hit_count += 1
