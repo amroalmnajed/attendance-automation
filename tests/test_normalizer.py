@@ -140,10 +140,10 @@ import os
 import tempfile
 
 
-def test_suggest_variants_returns_empty_when_no_alias_file():
+def test_suggest_variants_returns_empty_when_no_alias_file(tmp_path):
     from attendance.normalizer import suggest_variants_from_aliases
     result = suggest_variants_from_aliases(
-        alias_path="/nonexistent/path/learned_aliases.json",
+        alias_path=str(tmp_path / "nonexistent" / "learned_aliases.json"),
         min_confirmations=1,
     )
     assert result == []

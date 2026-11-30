@@ -11,8 +11,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from attendance.cache import get_ocr_correction, set_ocr_correction
 from attendance.db import SessionLocal, OcrCorrection
+from core.logger import get_logger
+
+log = get_logger("ocr_corrections")
 
 
 class OCRCorrectionEngine:
@@ -70,6 +75,10 @@ class OCRCorrectionEngine:
 
             return None
 
+        except SQLAlchemyError as exc:
+            session.rollback()
+            log.debug("ocr_corrections_get_skipped", extra={"error": str(exc)})
+            return None
         finally:
             session.close()
 
@@ -96,6 +105,9 @@ class OCRCorrectionEngine:
                 if confidence >= self.min_confidence:
                     corrected = corrected.replace(correction.raw_text, correction.corrected_text)
 
+        except SQLAlchemyError as exc:
+            session.rollback()
+            log.debug("ocr_corrections_apply_skipped", extra={"error": str(exc)})
         finally:
             session.close()
 
@@ -206,6 +218,10 @@ class OCRCorrectionEngine:
                 for c in corrections
             ]
 
+        except SQLAlchemyError as exc:
+            session.rollback()
+            log.debug("ocr_corrections_top_skipped", extra={"error": str(exc)})
+            return []
         finally:
             session.close()
 

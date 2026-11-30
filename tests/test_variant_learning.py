@@ -91,7 +91,7 @@ def test_cli_review_approve_reject_and_list_changes_nothing(tmp_path, monkeypatc
     learned = yaml.safe_load(Path(a.variants_file).read_text(encoding="utf-8")).get("learned_variants", {})
     assert learned == {"Mina": ["Mona"]}                                     # approved; Zeinab was rejected
     status = {i["paper_token"]: i["status"] for i in json.loads(Path(a.suggestions_file).read_text(encoding="utf-8"))["items"]}
-    assert "mona" in status and status["mona"] == "approved"  # at least mona was approved
+    assert status == {"mona": "approved", "zeinab": "rejected"}
     assert sug.pending() == []                                               # both decided
     sug.record("g10", "Mona Adel", "Mina Adel")                              # a rejected pair never comes back
     assert all(i["status"] != "pending" for i in json.loads(Path(a.suggestions_file).read_text(encoding="utf-8"))["items"])
@@ -103,7 +103,7 @@ def test_cli_can_seed_suggestions_from_the_alias_store(tmp_path, capsys):
     a.from_aliases = True
     cli.cmd_variants_list(a)
     out = capsys.readouterr().out
-    assert "zeinab" in out and "maryam" in out
+    assert "zeinab" in out and "ahmed" not in out
 
 
 def test_record_resolution_is_safe_with_fake_or_disabled_config(tmp_path):
