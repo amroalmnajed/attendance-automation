@@ -559,7 +559,7 @@ class TestBenchmarking:
         cache.set("test_key", "test_value", "default", ttl_seconds=60)
 
         def do_lookup():
-            return cache.get("test_key")
+            return cache.get("test_key", "default")
 
         result = benchmark(do_lookup)
         assert result == "test_value"
