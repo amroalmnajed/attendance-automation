@@ -13,10 +13,10 @@ Usage:
   python -m attendance.cli process --image path/to/photo.jpg --course g10 --session 5 --type "Saturday - Center"
 
   # Process with actual write:
-  python -m attendance.cli process --image photo.jpg --course crash --session 3 --no-dry-run
+  python -m attendance.cli process --image photo.jpg --course g10 --session 5 --type "Saturday - Center" --no-dry-run
 
   # Force overwrite existing cells:
-  python -m attendance.cli process --image photo.jpg --course main --session 12 --no-dry-run --force
+  python -m attendance.cli process --image photo.jpg --course g9 --session 12 --type "Friday - Center" --no-dry-run --force
 
   # Process a text file of already-extracted names (fully interactive — will prompt for missing args):
   python -m attendance.cli process-text
@@ -31,7 +31,7 @@ Usage:
   # (P/L/A/NC or Present/Late/Absent/Not complete; English or Arabic; no mark = Present)
 
   # Dry-run text import (safe, no writes):
-  python -m attendance.cli process-text --text names.txt --course crash --session 3
+  python -m attendance.cli process-text --text names.txt --course g10 --session 5 --type "Saturday - Center" --dry-run
 
   # List all pending review items:
   python -m attendance.cli review list
@@ -75,6 +75,22 @@ from core.notifier import send
 def _load_cfg(path: str = "config/attendance.yaml") -> dict:
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def _valid_courses(cfg: dict | None = None) -> list[str]:
+    """Return configured course keys from attendance.yaml, falling back to ['g10', 'g9']."""
+    courses = ((cfg or {}).get("attendance") or {}).get("courses") or {}
+    if isinstance(courses, dict) and courses:
+        return [str(k) for k in courses]
+    return ["g10", "g9"]
+
+
+def _needs_session_type(cfg: dict | None, course: str) -> bool:
+    """True when the course uses typed_pair columns and requires a session type."""
+    course_cfg = (((cfg or {}).get("attendance") or {}).get("courses") or {}).get(course) or {}
+    if "layout" in course_cfg:
+        return course_cfg["layout"] == "typed_pair"
+    return course in ("g10", "g9")
 
 
 # ─── Subcommand: process ──────────────────────────────────────────────────────
@@ -190,7 +206,7 @@ def cmd_zoom_attend(args: argparse.Namespace) -> None:
         course = get_course_for_meeting_id(mappings, meeting_id)
 
         if not course:
-            valid_courses = ["crash", "main", "g10", "g9"]
+            valid_courses = _valid_courses(cfg)
             course = _ask(
                 f"\nMeeting ID not mapped. Which course is this for ({'/'.join(valid_courses)}): ",
                 choices=valid_courses,
@@ -286,7 +302,7 @@ def cmd_zoom_attend(args: argparse.Namespace) -> None:
         course = get_course_for_meeting_id(mappings, meeting_id)
 
         if not course:
-            valid_courses = ["crash", "main", "g10", "g9"]
+            valid_courses = _valid_courses(cfg)
             course = _ask(
                 f"\nMeeting ID not mapped. Which course is this for ({'/'.join(valid_courses)}): ",
                 choices=valid_courses,
@@ -304,7 +320,7 @@ def cmd_zoom_attend(args: argparse.Namespace) -> None:
 
     # ── Step 4: Session type (if needed) ───────────────────────────
     session_type: str | None = None
-    if course in ("g10", "g9"):
+    if _needs_session_type(cfg, course):
         course_types_cfg = cfg["attendance"]["courses"][course].get("types", {})
         all_types: list[str] = []
         for bucket in course_types_cfg.values():
@@ -404,7 +420,7 @@ def cmd_attend(args: argparse.Namespace) -> None:
     )
 
     # ── Step 2: Course ────────────────────────────────────────────
-    valid_courses = ["crash", "main", "g10", "g9"]
+    valid_courses = _valid_courses(cfg)
     course = _ask(
         f"\nCourse ({'/'.join(valid_courses)}): ",
         choices=valid_courses,
@@ -420,7 +436,7 @@ def cmd_attend(args: argparse.Namespace) -> None:
 
     # ── Step 4: Session type (typed_pair courses only) ────────────
     session_type: str | None = None
-    if course in ("g10", "g9"):
+    if _needs_session_type(cfg, course):
         course_types_cfg = cfg["attendance"]["courses"][course].get("types", {})
         # Flatten all allowed type strings for this course
         all_types: list[str] = []
@@ -622,7 +638,7 @@ def cmd_process_text(args: argparse.Namespace) -> None:
         course = get_course_for_meeting_id(mappings, meeting_id)
 
         if not course:
-            valid_courses = ["crash", "main", "g10", "g9"]
+            valid_courses = _valid_courses(cfg)
             course = input(f"\nMeeting ID not mapped. Which course is this for ({'/'.join(valid_courses)}): ").strip()
 
         # Get session number
@@ -637,7 +653,7 @@ def cmd_process_text(args: argparse.Namespace) -> None:
 
         # Get session type if needed
         session_type = args.type
-        if course in ("g10", "g9") and not session_type:
+        if _needs_session_type(cfg, course) and not session_type:
             session_type = input("Enter session type (e.g. 'Saturday - Center'): ").strip()
 
         dry_run = args.dry_run
@@ -676,7 +692,8 @@ def cmd_process_text(args: argparse.Namespace) -> None:
     # Interactive Prompts for Missing Args
     course = args.course
     if not course:
-        course = input("Enter course (crash, main, g10, g9): ").strip()
+        valid_courses = _valid_courses(cfg)
+        course = input(f"Enter course ({', '.join(valid_courses)}): ").strip()
 
     session = args.session
     if session is None:
@@ -688,7 +705,7 @@ def cmd_process_text(args: argparse.Namespace) -> None:
                 print("Invalid number. Please try again.")
 
     session_type = args.type
-    if course in ("g10", "g9") and not session_type:
+    if _needs_session_type(cfg, course) and not session_type:
         session_type = input("Enter session type (e.g. 'Saturday - Center'): ").strip()
 
     dry_run = args.dry_run
@@ -1179,6 +1196,15 @@ def main() -> None:
         except Exception as exc:
             log.debug("cli_swallowed", extra={"error": str(exc)})
 
+    # Pre-parse --config so --course choices reflect the active config file.
+    cfg_parser = argparse.ArgumentParser(add_help=False)
+    cfg_parser.add_argument("--config", default="config/attendance.yaml")
+    pre_args, _ = cfg_parser.parse_known_args()
+    try:
+        course_choices = _valid_courses(_load_cfg(pre_args.config))
+    except (OSError, yaml.YAMLError):
+        course_choices = _valid_courses(None)
+
     parser = argparse.ArgumentParser(
         description="Attendance Automation — Sub-System 1",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1236,7 +1262,7 @@ def main() -> None:
     p_proc = sub.add_parser("process", help="Process a single attendance sheet photo")
     p_proc.add_argument("--image", required=True, help="Path to the photo")
     p_proc.add_argument(
-        "--course", required=True, choices=["crash", "main", "g10", "g9"],
+        "--course", required=True, choices=course_choices,
         help="Target course key"
     )
     p_proc.add_argument("--session", required=True, type=int, help="Session number (1-based)")
@@ -1249,7 +1275,7 @@ def main() -> None:
     # process-text
     p_proc_txt = sub.add_parser("process-text", help="Process a text file of names")
     p_proc_txt.add_argument("--text", help="Path to text file containing extracted names (prompts if missing)")
-    p_proc_txt.add_argument("--course", choices=["crash", "main", "g10", "g9"], help="Target course key (prompts if missing)")
+    p_proc_txt.add_argument("--course", choices=course_choices, help="Target course key (prompts if missing)")
     p_proc_txt.add_argument("--session", type=int, help="Session number (prompts if missing)")
     p_proc_txt.add_argument("--type", default=None, dest="type", help="Session type (prompts if missing)")
     p_proc_txt.add_argument("--dry-run", action="store_true", default=False, help="Dry-run (no writes)")

@@ -182,7 +182,7 @@ This guide covers common issues and their solutions for the attendance automatio
    from attendance.session_resolver import SessionResolver
 
    matcher = MLMatcher()
-   resolver = SessionResolver(course_key="main")
+   resolver = SessionResolver(course_key="g10")
    roster = resolver.get_roster()
    for name, _ in roster:
        matcher.get_embedding(name)

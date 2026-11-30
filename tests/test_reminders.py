@@ -14,7 +14,7 @@ MON_END = "Mon 2026-10-12 18:00"          # 2026-10-12 is a Monday
 
 def cfg_for(tmp_path, **over):
     r = {"enabled": True, "grace_minutes": 60, "recipients": "both",
-         "schedule": {"crash": [{"day": "mon", "time": "18:00"}]}}
+         "schedule": {"demo_a": [{"day": "mon", "time": "18:00"}]}}
     r.update(over)
     return {"core": {"app": {"timezone": "Africa/Cairo"}},
             "attendance": {"review": {"local_dir": str(tmp_path / "rq")}, "reminders": r,
@@ -45,7 +45,7 @@ def test_default_config_is_off():
 def test_due_after_grace_but_not_before(tmp_path):
     c = cfg_for(tmp_path)
     assert rem.due_reminders(at(2026, 10, 12, 18, 30), c, no_history) == []
-    assert rem.due_reminders(at(2026, 10, 12, 19, 0), c, no_history) == [("crash", MON_END)]
+    assert rem.due_reminders(at(2026, 10, 12, 19, 0), c, no_history) == [("demo_a", MON_END)]
 
 
 def test_other_weekday_and_expired_window_are_quiet(tmp_path):
@@ -55,8 +55,8 @@ def test_other_weekday_and_expired_window_are_quiet(tmp_path):
 
 
 def test_late_class_is_due_after_midnight(tmp_path):
-    c = cfg_for(tmp_path, schedule={"crash": [{"day": "mon", "time": "23:30"}]})
-    assert rem.due_reminders(at(2026, 10, 13, 0, 45), c, no_history) == [("crash", "Mon 2026-10-12 23:30")]
+    c = cfg_for(tmp_path, schedule={"demo_a": [{"day": "mon", "time": "23:30"}]})
+    assert rem.due_reminders(at(2026, 10, 13, 0, 45), c, no_history) == [("demo_a", "Mon 2026-10-12 23:30")]
 
 
 def _entry(ts_utc):
@@ -70,7 +70,7 @@ def test_upload_on_the_class_date_suppresses(tmp_path):
 
 
 def test_upload_after_midnight_still_counts(tmp_path):
-    c = cfg_for(tmp_path, schedule={"crash": [{"day": "mon", "time": "23:30"}]})
+    c = cfg_for(tmp_path, schedule={"demo_a": [{"day": "mon", "time": "23:30"}]})
     up = at(2026, 10, 13, 0, 10).astimezone(timezone.utc)
     assert rem.due_reminders(at(2026, 10, 13, 0, 45), c, lambda _c: [_entry(up)]) == []
 
@@ -78,14 +78,14 @@ def test_upload_after_midnight_still_counts(tmp_path):
 def test_last_weeks_upload_does_not_suppress(tmp_path):
     c = cfg_for(tmp_path)
     old = at(2026, 10, 5, 19, 0).astimezone(timezone.utc)
-    assert rem.due_reminders(at(2026, 10, 12, 19, 30), c, lambda _c: [_entry(old)]) == [("crash", MON_END)]
+    assert rem.due_reminders(at(2026, 10, 12, 19, 30), c, lambda _c: [_entry(old)]) == [("demo_a", MON_END)]
 
 
 def test_other_course_upload_does_not_suppress(tmp_path):
     c = cfg_for(tmp_path)
     up = at(2026, 10, 12, 17, 0).astimezone(timezone.utc)
-    reader = lambda course: [_entry(up)] if course == "main" else []     # noqa: E731
-    assert rem.due_reminders(at(2026, 10, 12, 19, 30), c, reader) == [("crash", MON_END)]
+    reader = lambda course: [_entry(up)] if course == "demo_b" else []     # noqa: E731
+    assert rem.due_reminders(at(2026, 10, 12, 19, 30), c, reader) == [("demo_a", MON_END)]
 
 
 def test_unreadable_history_means_no_false_alarm(tmp_path):
@@ -95,14 +95,14 @@ def test_unreadable_history_means_no_false_alarm(tmp_path):
 
 
 def test_junk_schedule_entries_are_skipped(tmp_path):
-    c = cfg_for(tmp_path, schedule={"crash": [{"day": "funday", "time": "18:00"}, {"day": "mon"},
-                                              {"day": "mon", "time": "99:99"}, "x"], "g9": "nope"})
+    c = cfg_for(tmp_path, schedule={"demo_a": [{"day": "funday", "time": "18:00"}, {"day": "mon"},
+                                               {"day": "mon", "time": "99:99"}, "x"], "g9": "nope"})
     assert rem.due_reminders(at(2026, 10, 12, 19, 30), c, no_history) == []
 
 
 def test_message_has_course_and_time_only():
-    text = rem.message("crash", MON_END)
-    assert "crash" in text and "2026-10-12" in text and "18:00" in text
+    text = rem.message("demo_a", MON_END)
+    assert "demo_a" in text and "2026-10-12" in text and "18:00" in text
     assert "|" not in text
 
 
@@ -126,7 +126,7 @@ class Sender:
 
 def test_sent_once_and_remembered_after_restart(tmp_path):
     c, s, now = cfg_for(tmp_path), Sender(), at(2026, 10, 12, 19, 30)
-    assert rem.run_check(c, now, s, {}) == [("crash", MON_END)]
+    assert rem.run_check(c, now, s, {}) == [("demo_a", MON_END)]
     assert s.calls[0][1] == [1, 2]
     rem._warned_no_recipients = False                       # a "restart": only the file remembers
     assert rem.run_check(c, now + timedelta(minutes=10), s, {}) == []
@@ -137,7 +137,7 @@ def test_failed_send_is_retried_not_forgotten(tmp_path):
     c, now = cfg_for(tmp_path), at(2026, 10, 12, 19, 30)
     assert rem.run_check(c, now, Sender(ok=False), {}) == []
     good = Sender()
-    assert rem.run_check(c, now + timedelta(minutes=10), good, {}) == [("crash", MON_END)]
+    assert rem.run_check(c, now + timedelta(minutes=10), good, {}) == [("demo_a", MON_END)]
 
 
 def test_no_recipients_sends_nothing_and_does_not_crash(tmp_path):
@@ -149,7 +149,7 @@ def test_no_recipients_sends_nothing_and_does_not_crash(tmp_path):
 
 def test_existing_history_file_suppresses_in_run_check(tmp_path):
     c = cfg_for(tmp_path)
-    path = history_mod._path(c["attendance"]["review"]["local_dir"], "crash")
+    path = history_mod._path(c["attendance"]["review"]["local_dir"], "demo_a")
     path.parent.mkdir(parents=True)
     up = at(2026, 10, 12, 17, 0).astimezone(timezone.utc)
     path.write_text(json.dumps([_entry(up)]), encoding="utf-8")

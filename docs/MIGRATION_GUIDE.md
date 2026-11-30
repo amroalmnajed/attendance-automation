@@ -63,7 +63,7 @@ from attendance.migrate import DataMigrator
 
 with DataMigrator() as migrator:
     # Export each course
-    for course_key in ["main", "crash", "g9", "g10"]:
+    for course_key in ["g9", "g10"]:
         # Get sheet ID from environment
         import os
         sheet_id = os.environ.get(f"{course_key.upper()}_SHEET_ID")
@@ -71,8 +71,8 @@ with DataMigrator() as migrator:
             result = migrator.export_course_from_sheets(
                 course_key=course_key,
                 sheet_id=sheet_id,
-                tab="Main-Attendance" if course_key != "crash" else "Crash-Attendance",
-                layout="typed_pair" if course_key in ["g9", "g10"] else "single",
+                tab="Main-Attendance",
+                layout="typed_pair",
             )
             print(f"Exported {course_key}: {result}")
 
@@ -174,7 +174,7 @@ matcher = MLMatcher(
 )
 
 # Get roster
-resolver = SessionResolver(course_key="main")
+resolver = SessionResolver(course_key="g10")
 roster = resolver.get_roster()
 roster_names = [name for name, _ in roster]
 
@@ -229,7 +229,7 @@ If migration fails or issues arise:
 from attendance.migrate import DataMigrator
 
 with DataMigrator() as migrator:
-    result = migrator.rollback_course("main")
+    result = migrator.rollback_course("g10")
     print(f"Rolled back: {result}")
 ```
 
@@ -288,7 +288,7 @@ alembic downgrade <revision_id>
 
 **Solution**:
 - Set the environment variable for the course's sheet ID
-- Example: `export MAIN_SHEET_ID=1abc...`
+- Example: `export G10_SHEET_ID=1abc...`
 
 ### Issue: ML Model Download Fails
 

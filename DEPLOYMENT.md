@@ -39,7 +39,7 @@ Least-privilege IAM roles needed (do **not** grant broader roles):
 - No project-level IAM role needed — the SA gets access only via sheet sharing (step 2c).
 
 ### 2c. Share sheets with the service account
-All four sheets must be shared with the service account as **Editor**:
+Both configured sheets (`g10`, `g9`) must be shared with the service account as **Editor**:
 
 ```
 Share → Add: <your-service-account-email> → Editor
@@ -78,8 +78,6 @@ Copy `.env.example` to `.env` and fill in your actual values:
 # .env  (copy from .env.example and fill in real values)
 GOOGLE_APPLICATION_CREDENTIALS=your-service-account-key.json
 
-CRASH_SHEET_ID=<your-crash-sheet-id>
-MAIN_SHEET_ID=<your-main-sheet-id>
 G10_SHEET_ID=<your-g10-sheet-id>
 G9_SHEET_ID=<your-g9-sheet-id>
 
@@ -95,8 +93,8 @@ NOTIFY_TO=you@gmail.com
 
 ### Verify env is loaded correctly:
 ```powershell
-python -c "from dotenv import load_dotenv; import os; load_dotenv(override=True); print(os.getenv('CRASH_SHEET_ID'))"
-# Expected: your crash sheet ID
+python -c "from dotenv import load_dotenv; import os; load_dotenv(override=True); print(os.getenv('G10_SHEET_ID'))"
+# Expected: your g10 sheet ID
 ```
 
 ---
@@ -108,15 +106,13 @@ Run the discovery script to confirm the service account has access and headers a
 ```powershell
 # Set env vars in PowerShell (already in .env but useful for one-off checks)
 $env:GOOGLE_APPLICATION_CREDENTIALS="your-service-account-key.json"
-$env:CRASH_SHEET_ID="<your-crash-sheet-id>"
-$env:MAIN_SHEET_ID="<your-main-sheet-id>"
 $env:G10_SHEET_ID="<your-g10-sheet-id>"
 $env:G9_SHEET_ID="<your-g9-sheet-id>"
 
 python discover_sheets.py
 ```
 
-Expected: output shows all 4 sheets with student rows starting at row 5.
+Expected: output shows both sheets with student rows starting at row 5.
 
 ---
 
@@ -157,11 +153,12 @@ If you get a `quota exceeded` error on the Gemini API, wait 60 seconds (free-tie
 Process a real attendance photo in dry-run mode:
 
 ```powershell
-# Crash course, session 1
+# G9 (requires session type)
 python -m attendance.cli process `
   --image "C:\Users\lenovo\Desktop\agy-project-help\actualattendancephoto1.jpeg" `
-  --course crash `
+  --course g9 `
   --session 1 `
+  --type "Friday - Center" `
   --dry-run
 
 # G10 (requires session type)
@@ -187,8 +184,9 @@ Only after the dry run looks correct:
 ```powershell
 python -m attendance.cli process `
   --image "C:\Users\lenovo\Desktop\agy-project-help\actualattendancephoto1.jpeg" `
-  --course crash `
+  --course g10 `
   --session 1 `
+  --type "Saturday - Center" `
   --no-dry-run
 ```
 
@@ -291,10 +289,10 @@ To opt out of Gemini data use, set `GEMINI_API_KEY` to a paid key and enable
 PRE-LAUNCH
 [ ] Python 3.11+ installed and active in virtual environment
 [ ] pip install -r requirements.txt succeeded (no errors)
-[ ] .env populated with all 4 sheet IDs, GOOGLE_APPLICATION_CREDENTIALS, GEMINI_API_KEY
+[ ] .env populated with G10_SHEET_ID, G9_SHEET_ID, GOOGLE_APPLICATION_CREDENTIALS, GEMINI_API_KEY
 [ ] Service account JSON file present at path in GOOGLE_APPLICATION_CREDENTIALS
-[ ] All 4 sheets shared as Editor with your service account email
-[ ] python discover_sheets.py runs cleanly (no auth errors, all 4 sheets discovered)
+[ ] Both sheets shared as Editor with your service account email
+[ ] python discover_sheets.py runs cleanly (no auth errors, both sheets discovered)
 [ ] pytest tests/ → all tests pass
 [ ] python tests/eval_matcher.py → false-accept rate = 0%
 [ ] python -m attendance.cli ocr-test --folder <photos_dir> → names extracted correctly
@@ -302,7 +300,7 @@ PRE-LAUNCH
 [ ] At least one session resolved manually (no --force, no surprises)
 
 FIRST LIVE RUN
-[ ] Run with --no-dry-run on one Crash session (safest: no type col)
+[ ] Run with --no-dry-run on one session
 [ ] Open sheet in browser → verify exactly the right cells are written
 [ ] Run python -m attendance.cli review list → resolve any flagged items
 [ ] Check logs/audit.jsonl → audit trail has correct old→new values

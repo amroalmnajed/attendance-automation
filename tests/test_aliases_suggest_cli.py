@@ -50,7 +50,7 @@ class TestAliasesSuggestBelowThreshold:
         args = _make_args(tmp, min_confirmations=3)
         # 2 confirmations, threshold is 3
         _write_aliases(args.alias_path, {
-            "main": {
+            "demo_a": {
                 "mohamad": {"Mohamed Ahmed": 2}
             }
         })
@@ -69,7 +69,7 @@ class TestAliasesSuggestHappy:
         # Note: normalize_for_matching("Mohamed Ahmed") → "mohamed ahmed"
         # The alias key is already the normalized paper key
         _write_aliases(args.alias_path, {
-            "main": {
+            "demo_a": {
                 "mohamad ahmed": {"Mohamed Ahmed": 3}
             }
         })
@@ -84,7 +84,7 @@ class TestAliasesSuggestHappy:
         tmp = Path(tempfile.mkdtemp())
         args = _make_args(tmp, min_confirmations=1)
         _write_aliases(args.alias_path, {
-            "crash": {
+            "demo_b": {
                 "mustafa ali": {"Mostafa Ali": 2}
             }
         })
@@ -101,8 +101,8 @@ class TestAliasesSuggestDeduplicated:
         tmp = Path(tempfile.mkdtemp())
         args = _make_args(tmp, min_confirmations=1)
         _write_aliases(args.alias_path, {
-            "main":  {"sara ali": {"Sara Ali": 2}},
-            "crash": {"sara ali": {"Sara Ali": 5}},
+            "demo_a":  {"sara ali": {"Sara Ali": 2}},
+            "demo_b": {"sara ali": {"Sara Ali": 5}},
         })
         cmd_aliases_suggest(args)
         out = capsys.readouterr().out

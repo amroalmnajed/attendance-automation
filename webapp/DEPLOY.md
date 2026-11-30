@@ -40,8 +40,6 @@ GOOGLE_CREDENTIALS_B64 = "your-base64-encoded-service-account-json"
 # --------------------------------------------------------------------------
 # Course Google Sheet IDs  (one per course key in config/attendance.yaml)
 # --------------------------------------------------------------------------
-CRASH_SHEET_ID = "your-crash-sheet-id"
-MAIN_SHEET_ID  = "your-main-sheet-id"
 G9_SHEET_ID    = "your-g9-sheet-id"
 G10_SHEET_ID   = "your-g10-sheet-id"
 
@@ -144,7 +142,7 @@ on the Review Queue across restarts.
 
 ### Course selector empty
 - Check that `config/attendance.yaml` has the `courses` section
-- Verify course keys (crash, main, g9, g10) match your configuration
+- Verify course keys (g9, g10) match your configuration
 - Check the logs for config loading errors
 
 ### Zoom ingestion not working

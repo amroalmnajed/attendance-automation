@@ -45,7 +45,7 @@ attendance:
       max_photos: 6
       append_window_s: 120          # a photo sent within this many seconds joins the open upload
 
-  # "Mark N absent?" button after an upload. crash and main ONLY: g9 / g10 can never be
+  # "Mark N absent?" button after an upload (dormant while only g9 / g10 are configured; g9 / g10 can never be
   # offered, even if listed here. Only EMPTY cells are written (overwrite: refuse still applies),
   # real writes are audited (so /revert works) and a dry-run upload only previews.
   # Database configuration
@@ -265,7 +265,7 @@ attendance:
     # Soft lane:     score >= t_soft (68) AND margin >= margin_strong (22)
     #                — catches partial-name matches like "Omar Morad" → roster row
     #
-    # These values were calibrated against the G10/CRASH/MAIN production logs.
+    # These values were calibrated against historical production logs.
     # Run  python tests/eval_matcher.py  to verify FAR stays at 0% before changing them.
     match_overrides:
       t_high: 76       # Zoom names are self-typed; relax from the OCR default of 90

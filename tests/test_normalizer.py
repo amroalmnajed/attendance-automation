@@ -153,7 +153,7 @@ def test_suggest_variants_returns_suggestions():
     from attendance.normalizer import suggest_variants_from_aliases
 
     alias_data = {
-        "crash": {
+        "demo_a": {
             # normalized("Mohmad Ali") → "mohamed ali" (paper has typo)
             "mohmad ali": {"Mohamed Ali Salem": 3},
         }
@@ -181,10 +181,10 @@ def test_suggest_variants_deduplicates():
     from attendance.normalizer import suggest_variants_from_aliases
 
     alias_data = {
-        "crash": {
+        "demo_a": {
             "mohmad ali": {"Mohamed Ali Salem": 3},
         },
-        "main": {
+        "demo_b": {
             "mohmad khaled": {"Mohamed Khaled Hassan": 5},
         },
     }

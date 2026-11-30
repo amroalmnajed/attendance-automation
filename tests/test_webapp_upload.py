@@ -46,7 +46,7 @@ def test_render_summary_basic():
     # Create a mock summary
     summary = MockRunSummary(
         upload_id="abc123",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=25,
         written=25,
@@ -70,7 +70,7 @@ def test_render_summary_with_flagged():
 
     summary = MockRunSummary(
         upload_id="abc123",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=20,
         written=20,
@@ -90,7 +90,7 @@ def test_render_summary_dry_run():
 
     summary = MockRunSummary(
         upload_id="abc123",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=25,
         written=0,  # dry run doesn't write
@@ -110,7 +110,7 @@ def test_render_summary_with_errors():
 
     summary = MockRunSummary(
         upload_id="error_missing_file",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=0,
         written=0,
@@ -130,7 +130,7 @@ def test_render_summary_with_session_stats():
 
     summary = MockRunSummary(
         upload_id="abc123",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=25,
         written=25,
@@ -154,7 +154,7 @@ def test_render_summary_with_absent_offer():
 
     summary = MockRunSummary(
         upload_id="abc123",
-        course="crash",
+        course="demo_course",
         session="1",
         matched=20,
         written=20,

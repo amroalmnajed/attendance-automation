@@ -32,7 +32,7 @@ Stores course metadata and configuration.
 | Column | Type | Description |
 |--------|------|-------------|
 | course_id | Integer (PK) | Primary key |
-| course_key | String (unique) | Course identifier (e.g., "main", "crash", "g9", "g10") |
+| course_key | String (unique) | Course identifier (e.g., "g9", "g10") |
 | name | String | Human-readable course name |
 | sheet_id | String | Google Sheets ID |
 | tab | String | Sheet tab name |
