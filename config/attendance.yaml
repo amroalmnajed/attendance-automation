@@ -128,18 +128,19 @@ attendance:
     block_when_pending_review: true # tap is refused while this upload still has review items
 
   ocr:
-    provider: freeai                # freeai | gemini | mock
-    model: got-ocr2                 # free.ai GOT-OCR 2.0 model (optimized for Arabic)
+    provider: gemini                # UNVALIDATED default switch; revert this commit to restore freeai
+    model: gemini-3.8-flash         # Google Gemini 3.8 Flash multimodal OCR
     freeai_api_key_env: FREEAI_API_KEY
     fallback_to_gemini: true        # fall back to Gemini when free.ai hits daily token limit
     gemini:
-      temperature: 0.0              # null = omit (let SDK use default 1.0)
+      temperature: null             # null = omit (let SDK use default 1.0)
       media_resolution: null        # null | low | medium | high
       thinking_level: null          # null | minimal | low | medium | high
-      fallback_models:
-        - gemini-3.1-flash-lite
+      fallback_models:              # strongest -> cheapest (excludes gemini-3.7-flash retiring 2027-01-28)
         - gemini-3.8-flash
+        - gemini-3.6-flash
         - gemini-3.5-flash-lite
+        - gemini-3.1-flash-lite
     passes: 2
     timeout_s: 60                   # per-request HTTP timeout
     max_attempts: 3                 # retries for timeouts/5xx

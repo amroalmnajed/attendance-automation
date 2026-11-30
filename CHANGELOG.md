@@ -11,6 +11,9 @@ Test counts are `pytest -q` totals.
 - `build_gemini_provider()` in `attendance/ocr.py`: single builder shared by `build_provider`, targeted second pass, and workflow fallback in `attendance/image_workflow.py` (with `gemini_fallback_model` preserved as a deprecated alias).
 - `FreeAIProvider`: sends `model` in `/v1/ocr/` multipart form data and reads the stage-2 Gemini model from config instead of hard-coding it.
 
+### Changed
+- **[UNVALIDATED]** Switched default OCR config in `config/attendance.yaml` to `provider: gemini`, `model: gemini-3.8-flash`, `gemini.temperature: null`, and `gemini.fallback_models: [gemini-3.8-flash, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-flash-lite]` (no verified `eval/ocr/cases.yaml` labels yet; isolated commit for easy revert).
+
 ## Zoom Attendance Automation (new feature)
 
 ### Added
