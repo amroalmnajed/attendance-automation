@@ -29,7 +29,7 @@ class RunSummary:
     review_url: Optional[str] = None
     sheet_url: Optional[str] = None
     dry_run: bool = False
-    # "Mark missing students absent" offer (crash/main only). Counts only: student
+    # "Mark missing students absent" offer (dormant unless enabled for a non-g9/g10 course). Counts only: student
     # names must never be stored on the summary because send() logs the whole object.
     absent_offer: bool = False
     missing_count: int = 0

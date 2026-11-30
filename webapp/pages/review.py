@@ -43,7 +43,7 @@ def _get_course_id(course_key: str) -> int | None:
     """Look up course_id from course_key using the database.
 
     Args:
-        course_key: Course key string (e.g., "crash", "main")
+        course_key: Course key string (e.g., "g10", "g9")
 
     Returns:
         Course ID (integer) or None if not found

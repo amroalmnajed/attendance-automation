@@ -11,7 +11,7 @@ from core.logger import get_logger
 
 log = get_logger("ingest")
 
-COURSES = ["crash", "main", "g10", "g9"]
+COURSES = ["g10", "g9"]
 
 STAGE_TEXT = {
     "reading": "📷 Reading the photo…",
