@@ -15,6 +15,15 @@ Test counts are `pytest -q` totals.
 - Validated and set default OCR config in `config/attendance.yaml` (`7` verified sheets / `114` rows): `provider: gemini`, `model: gemini-3.5-flash-lite`, `gemini.temperature: 0.0`, and `gemini.fallback_models: [gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash, gemini-3.1-flash-lite]` (`0` wrong auto-accepts, `0` API failures/503s, `~5.8s` median, `~35.1%` review rate).
 - Replaced unverified `3.8-flash` primary default (`504`/`503`/`429` failures on free tier) and `3.1-flash-lite` primary fallback (`2` wrong auto-accepts).
 
+## Remove finished `crash` and `main` courses
+
+### Changed
+- Removed remaining live references to finished `crash` and `main` courses across CLI, runtime config, webapp, docs, env/secrets examples, and tests (`g10` and `g9` remain).
+- `attendance/cli.py`: derived `--course` choices and wizard course prompts dynamically from `attendance.courses` (fallback `["g10", "g9"]`) via `_valid_courses`, and derived session-type prompting from course layout via `_needs_session_type`.
+- `attendance/absent.py`: changed `DEFAULT_COURSES` to `()` so the absent button is dormant by default while `g9`/`g10` stay hard-excluded and explicit `absent_button.courses` configuration still works.
+- `webapp/runtime.py` & `webapp/config.py`: removed `CRASH_SHEET_ID` and `MAIN_SHEET_ID` from `_RUNTIME_SECRET_KEYS` and updated stale course comments/docstrings.
+- Archived and cleaned `crash`/`main` entries from live course-keyed runtime stores (`archive/crash_main_<YYYYMMDD>/`); unresolved `queue.db` items were counted and left untouched.
+
 ## Zoom Attendance Automation (new feature)
 
 ### Added

@@ -1,4 +1,4 @@
-"""Feature 3 — "Mark missing students absent" (crash / main ONLY)."""
+"""Feature 3 — "Mark missing students absent" (configurable single-layout courses; g9/g10 excluded)."""
 from __future__ import annotations
 
 import copy
@@ -36,7 +36,7 @@ class FakeWS:
             self.col[row - 1] = u["values"][0][0]
 
 
-def fake_session(ws, course="crash", roster=None, allowed=None):
+def fake_session(ws, course="demo_course", roster=None, allowed=None):
     return SimpleNamespace(
         course=course, session_num=3, session_col="E", type_col=None,
         roster=roster or ROSTER, allowed_attendance=allowed or ALLOWED,
@@ -60,7 +60,15 @@ def cfg(tmp_path):
     return c
 
 
-def _pending(cfg, tmp_path, *, course="crash", dry_run=False, matched=(2, 3, 4), candidates=(), upload_id="up1234567890abcd"):
+@pytest.fixture
+def absent_cfg(cfg):
+    """Config copy with absent_button explicitly enabled for a test course."""
+    c = copy.deepcopy(cfg)
+    c.setdefault("attendance", {}).setdefault("absent_button", {})["courses"] = ["demo_course"]
+    return c
+
+
+def _pending(cfg, tmp_path, *, course="demo_course", dry_run=False, matched=(2, 3, 4), candidates=(), upload_id="up1234567890abcd"):
     return absent.record_pending(
         cfg=cfg, review_dir=tmp_path / "rq", upload_id=upload_id, course=course, session_num=3,
         session_type=None, dry_run=dry_run, roster=ROSTER, col_data=["", "", "", "", ""],
@@ -70,20 +78,26 @@ def _pending(cfg, tmp_path, *, course="crash", dry_run=False, matched=(2, 3, 4),
 
 # ─── Who is offered ───────────────────────────────────────────────────────────
 
-def test_default_settings_offer_crash_and_main_only(cfg):
-    assert absent.is_offered(cfg, "crash") and absent.is_offered(cfg, "main")
+def test_default_settings_offer_nothing_by_default(cfg):
+    assert absent.DEFAULT_COURSES == ()
+    assert absent.settings(cfg)["courses"] == set()
     assert not absent.is_offered(cfg, "g9") and not absent.is_offered(cfg, "g10")
+    assert not absent.is_offered(cfg, "demo_course")
+    # Even if absent_button section has no courses key at all:
+    bare_cfg = {"attendance": {"absent_button": {"enabled": True}}}
+    assert absent.settings(bare_cfg)["courses"] == set()
+    assert not absent.is_offered(bare_cfg, "demo_course")
 
 
 def test_g9_and_g10_can_never_be_enabled_by_config(cfg):
-    cfg["attendance"]["absent_button"]["courses"] = ["crash", "main", "g9", "g10"]
+    cfg["attendance"]["absent_button"]["courses"] = ["demo_course", "g9", "g10"]
     assert not absent.is_offered(cfg, "g9") and not absent.is_offered(cfg, "g10")
-    assert absent.is_offered(cfg, "crash")
+    assert absent.is_offered(cfg, "demo_course")
 
 
-def test_disabled_in_config(cfg):
-    cfg["attendance"]["absent_button"]["enabled"] = False
-    assert not absent.is_offered(cfg, "crash")
+def test_disabled_in_config(absent_cfg):
+    absent_cfg["attendance"]["absent_button"]["enabled"] = False
+    assert not absent.is_offered(absent_cfg, "demo_course")
 
 
 def test_no_offer_and_no_file_for_g10(cfg, tmp_path):
@@ -91,31 +105,31 @@ def test_no_offer_and_no_file_for_g10(cfg, tmp_path):
     assert not (tmp_path / "rq" / "_absent").exists()
 
 
-def test_offer_counts_students_not_on_the_sheet(cfg, tmp_path):
-    offer, missing, held = _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_offer_counts_students_not_on_the_sheet(absent_cfg, tmp_path):
+    offer, missing, held = _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     assert (offer, missing, held) == (True, 2, 0)
     rec = json.loads((tmp_path / "rq" / "_absent" / "up1234567890abcd.json").read_text(encoding="utf-8"))
     assert "Ahmed" not in json.dumps(rec)                     # row numbers only, never names
 
 
-def test_students_a_review_item_might_be_are_held_back(cfg, tmp_path):
-    assert _pending(cfg, tmp_path, matched=(2, 3, 4), candidates=(5,)) == (True, 1, 1)
+def test_students_a_review_item_might_be_are_held_back(absent_cfg, tmp_path):
+    assert _pending(absent_cfg, tmp_path, matched=(2, 3, 4), candidates=(5,)) == (True, 1, 1)
 
 
-def test_no_offer_when_too_few_students_matched(cfg, tmp_path):
-    assert _pending(cfg, tmp_path, matched=(2,))[0] is False   # garbled upload: never offer "mark 4 absent"
+def test_no_offer_when_too_few_students_matched(absent_cfg, tmp_path):
+    assert _pending(absent_cfg, tmp_path, matched=(2,))[0] is False   # garbled upload: never offer "mark 4 absent"
 
 
-def test_no_offer_when_everyone_was_present(cfg, tmp_path):
-    assert _pending(cfg, tmp_path, matched=(2, 3, 4, 5, 6))[0] is False
+def test_no_offer_when_everyone_was_present(absent_cfg, tmp_path):
+    assert _pending(absent_cfg, tmp_path, matched=(2, 3, 4, 5, 6))[0] is False
 
 
 # ─── The button action ────────────────────────────────────────────────────────
 
-def test_real_write_marks_only_missing_students_and_is_audited(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_real_write_marks_only_missing_students_and_is_audited(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                      session_info=fake_session(ws))
     assert res.ok and res.marked == 2 and not res.dry_run
     assert sorted(u["range"] for u in ws.updates) == ["E5", "E6"]
@@ -125,75 +139,75 @@ def test_real_write_marks_only_missing_students_and_is_audited(cfg, tmp_path, au
     assert sorted(r["cell"] for r in audit) == ["E5", "E6"]
 
 
-def test_overwrite_refuse_never_touches_a_filled_cell(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_overwrite_refuse_never_touches_a_filled_cell(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     # Mona (row 5) got a value in the meantime (e.g. a reviewer filled it). Must stay as-is.
     ws = FakeWS(["", "Present", "Present", "Present", "Late", ""])
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                      session_info=fake_session(ws))
     assert res.marked == 1 and res.already_filled == 1
     assert [u["range"] for u in ws.updates] == ["E6"]
     assert ws.col[4] == "Late"
 
 
-def test_tapping_twice_does_not_write_again(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_tapping_twice_does_not_write_again(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    kw = dict(cfg=cfg, review_dir=tmp_path / "rq", session_info=fake_session(ws))
+    kw = dict(cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(ws))
     absent.mark_missing_absent("up1234567890abcd", **kw)
     n_updates = len(ws.updates)
     again = absent.mark_missing_absent("up1234567890abcd", **kw)
     assert not again.ok and again.reason == "nothing_to_mark" and len(ws.updates) == n_updates
 
 
-def test_dry_run_upload_only_previews(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, dry_run=True, matched=(2, 3, 4), candidates=(5,))
+def test_dry_run_upload_only_previews(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, dry_run=True, matched=(2, 3, 4), candidates=(5,))
     ws = FakeWS(["", "", "", "", "", ""])       # a dry-run upload wrote nothing
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                      session_info=fake_session(ws))
     assert res.ok and res.dry_run and res.marked == 1       # candidate row 5 still held back
     assert ws.updates == [] and audit == []
 
 
-def test_refused_while_review_items_are_pending(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_refused_while_review_items_are_pending(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     q = ReviewQueue(store_dir=str(tmp_path / "rq"))
     from attendance.matcher import MatchDecision, MatchResult, ReasonCode
     from attendance.ocr import OcrRow
-    q.enqueue(upload_id="up1234567890abcd", course="crash", session=3, image_ref="x.jpg",
+    q.enqueue(upload_id="up1234567890abcd", course="demo_course", session=3, image_ref="x.jpg",
               ocr_row=OcrRow("Mona", "P", 0.5, 4),
               match_result=MatchResult(MatchDecision.REVIEW, ReasonCode.MATCH_LOW_SCORE, None),
               raw_mark="P")
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                      session_info=fake_session(ws))
     assert not res.ok and res.reason == "pending_review" and res.pending_review == 1 and ws.updates == []
 
 
-def test_expired_or_unknown_upload(cfg, tmp_path):
-    res = absent.mark_missing_absent("nope", cfg=cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
+def test_expired_or_unknown_upload(absent_cfg, tmp_path):
+    res = absent.mark_missing_absent("nope", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
     assert not res.ok and res.reason == "expired"
 
 
-def test_turned_off_after_the_offer_was_made(cfg, tmp_path):
-    _pending(cfg, tmp_path)
-    cfg["attendance"]["absent_button"]["enabled"] = False
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
+def test_turned_off_after_the_offer_was_made(absent_cfg, tmp_path):
+    _pending(absent_cfg, tmp_path)
+    absent_cfg["attendance"]["absent_button"]["enabled"] = False
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
     assert res.reason == "disabled"
 
 
-def test_sheet_without_an_absent_option_writes_nothing(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path)
+def test_sheet_without_an_absent_option_writes_nothing(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path)
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                      session_info=fake_session(ws, allowed=["Present", "Late"]))
     assert res.reason == "value_not_allowed" and ws.updates == []
 
 
-def test_uses_the_sheets_own_spelling_of_absent(cfg, tmp_path, audit):
-    _pending(cfg, tmp_path, matched=(2, 3, 4))
+def test_uses_the_sheets_own_spelling_of_absent(absent_cfg, tmp_path, audit):
+    _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    absent.mark_missing_absent("up1234567890abcd", cfg=cfg, review_dir=tmp_path / "rq",
+    absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
                                session_info=fake_session(ws, allowed=["Present", "ABSENT"]))
     assert ws.updates[0]["values"] == [["ABSENT"]]
 
@@ -224,13 +238,13 @@ def _e2e(monkeypatch, cfg, tmp_path, course, names, col):
     return summary, ws
 
 
-def test_text_workflow_offers_the_button_for_crash(monkeypatch, cfg, tmp_path):
-    s, ws = _e2e(monkeypatch, cfg, tmp_path, "crash",
+def test_text_workflow_offers_the_button_for_configured_course(monkeypatch, absent_cfg, tmp_path):
+    s, ws = _e2e(monkeypatch, absent_cfg, tmp_path, "demo_course",
                  ["Ahmed Hassan Ali", "Sara Mohamed Nour", "Omar Khaled Fathy"], [""] * 6)
     assert s.matched == 3 and s.written == 3
     assert s.absent_offer and s.missing_count == 2
     assert "Not on sheet" in s.text() and "Ahmed" not in json.dumps(s.__dict__)   # names never on the summary
-    assert absent.load_pending(tmp_path / "rq", s.upload_id)["course"] == "crash"
+    assert absent.load_pending(tmp_path / "rq", s.upload_id)["course"] == "demo_course"
     # offering the button must not itself write anything extra
     assert sorted(u["range"] for u in ws.updates) == ["E2", "E3", "E4"]
 

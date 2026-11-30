@@ -117,6 +117,6 @@ def test_detect_next_session_number_basic():
 
     invalidate_session_detection_cache()
     # For any course, it should return an integer >= 1
-    session_num = detect_next_session_number("crash")
+    session_num = detect_next_session_number("g10")
     assert isinstance(session_num, int)
     assert session_num >= 1

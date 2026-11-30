@@ -342,7 +342,7 @@ def process_rows(
     except Exception as exc:   # an optional extra must never fail an upload that already succeeded
         log.warning("summary_compare_failed", extra={"upload_id": upload_id, "error": str(exc)})
 
-    # "Mark missing students absent?" offer: crash/main only, never changes the sheet here.
+    # "Mark missing students absent?" offer: dormant by default (g9/g10 excluded); never changes the sheet here.
     try:
         offer, missing_n, held_n = absent_mod.record_pending(
             cfg=cfg,

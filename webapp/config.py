@@ -3,8 +3,7 @@
 CourseConfig / _secret() / COURSES pattern for webapp configuration.
 Reads course keys and display names from config/attendance.yaml (ground truth)
 instead of hard-coding them, so the webapp never drifts from the workflow config.
-Falls back to the known course keys (crash/main/g9/g10) when the YAML is absent
-(e.g. during unit tests that do not have the full repo mounted).
+Returns an empty mapping and records ``CONFIG_ERROR`` when the YAML is absent or invalid.
 """
 from __future__ import annotations
 
@@ -62,7 +61,7 @@ def _secret(key: str, default: str = "") -> str:
 class CourseConfig:
     """Per-course settings (one entry per course in config/attendance.yaml)."""
 
-    key: str        # matches the YAML course key, e.g. "crash"
+    key: str        # matches the YAML course key, e.g. "g10"
     label: str      # human-readable display name shown in the sidebar
     sheet_id: str   # Google Sheets ID resolved from secrets / env vars
 
@@ -75,8 +74,7 @@ class CourseConfig:
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _CONFIG_YAML: Path = _REPO_ROOT / "config" / "attendance.yaml"
 
-# The canonical course keys as of the last known good state of attendance.yaml.
-# Used only as a fallback when the YAML cannot be read (e.g. in unit tests).
+# Set when config/attendance.yaml cannot be found, parsed, or has no courses.
 CONFIG_ERROR: Optional[str] = None
 
 
@@ -84,7 +82,7 @@ def _load_courses() -> dict[str, CourseConfig]:
     """Return a dict of ``{course_key: CourseConfig}`` read from attendance.yaml.
 
     Sheet IDs are pulled from ``st.secrets`` / env vars using the convention
-    ``{KEY.upper()}_SHEET_ID``, e.g. ``CRASH_SHEET_ID``.
+    ``{KEY.upper()}_SHEET_ID``, e.g. ``G10_SHEET_ID``.
     """
     global CONFIG_ERROR
     if not _CONFIG_YAML.exists():
@@ -126,9 +124,9 @@ CONFIG_PATH: str = str(_CONFIG_YAML)
 # ---------------------------------------------------------------------------
 
 def course_has_session_types(course_key: str) -> bool:
-    """Return True if this course requires session types (only g9 and g10).
+    """Return True if this course requires session types (typed_pair layout, e.g. g9/g10).
 
-    Crash and Main courses use a single-column layout without session types.
+    Single-column layout courses have no session types.
     """
     return bool(course_key and course_key.lower() in ("g9", "g10"))
 

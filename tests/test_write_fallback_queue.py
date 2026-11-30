@@ -49,9 +49,9 @@ def test_mark_write_failure_and_abandon(tmp_path):
     rq = ReviewQueue(store_dir=store_dir)
     write_id = rq.enqueue_failed_write(
         upload_id="u456",
-        course="crash",
-        sheet_id="sid_crash",
-        tab="Crash",
+        course="demo_a",
+        sheet_id="sid_a",
+        tab="DemoA",
         cells=[{"roster_name": "Charlie", "sheet_row": 2, "col": "E", "old_value": None, "new_value": "Present"}],
         max_retries=2,
     )
@@ -74,9 +74,9 @@ def test_mark_write_success(tmp_path):
     rq = ReviewQueue(store_dir=store_dir)
     write_id = rq.enqueue_failed_write(
         upload_id="u789",
-        course="main",
-        sheet_id="sid_main",
-        tab="Main",
+        course="demo_b",
+        sheet_id="sid_b",
+        tab="DemoB",
         cells=[{"roster_name": "Dave", "sheet_row": 3, "col": "C", "old_value": None, "new_value": "Absent"}],
     )
     assert len(rq.list_pending_writes()) == 1

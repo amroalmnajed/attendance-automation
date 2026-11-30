@@ -65,6 +65,7 @@ config/variant_suggestions.json
 
 review_queue_backup/
 eval/
+archive/
 
 # Local CLI helper
 powershell.cmd

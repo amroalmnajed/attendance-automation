@@ -1,7 +1,9 @@
-"""attendance/absent.py — "Mark missing students absent" (crash and main courses ONLY).
+"""attendance/absent.py — "Mark missing students absent" (configurable single-layout courses ONLY).
 
 After an upload, the bot can offer to mark every roster student who was not on
-the sheet as Absent. This module owns the data side of that:
+the sheet as Absent. g9 and g10 are hard-blocked (``HARD_EXCLUDED_COURSES``), so
+when only g9/g10 are configured this feature is dormant unless another course is
+listed under ``attendance.absent_button.courses``. This module owns the data side:
 
 * ``record_pending``  — called by the workflow after an upload; saves what the
   button needs (no student names; row numbers only) and returns the counts.
@@ -33,7 +35,7 @@ from core.logger import get_logger
 log = get_logger("absent")
 
 HARD_EXCLUDED_COURSES = frozenset({"g9", "g10"})
-DEFAULT_COURSES = ("crash", "main")
+DEFAULT_COURSES: tuple[str, ...] = ()
 
 
 # ─── Settings ─────────────────────────────────────────────────────────────────

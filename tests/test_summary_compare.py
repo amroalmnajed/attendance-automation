@@ -15,14 +15,14 @@ def _run(monkeypatch, cfg, tmp_path, marks, dry_run=False, session=3):
     cfg_path = tmp_path / "cfg.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
     ws = FakeWS([""] * 6)
-    monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(ws, course="crash"))
+    monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(ws, course="demo_course"))
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
-    return text_workflow.run_text(names=NAMES, marks=marks, course="crash", session_num=session, dry_run=dry_run,
+    return text_workflow.run_text(names=NAMES, marks=marks, course="demo_course", session_num=session, dry_run=dry_run,
                              config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"))
 
 
 def _seed(tmp_path, session, present, late=0, absent=0):
-    history.record(str(tmp_path / "rq"), "crash", session, f"up{session}",
+    history.record(str(tmp_path / "rq"), "demo_course", session, f"up{session}",
                    {"present": present, "late": late, "absent": absent}, 0)
 
 
@@ -54,13 +54,13 @@ def test_dry_run_records_nothing_and_real_run_records_once_per_session(monkeypat
     assert not (tmp_path / "rq" / "_history").exists()
     _run(monkeypatch, cfg, tmp_path, ["Present"] * 3)
     _run(monkeypatch, cfg, tmp_path, ["Present", "Late", "Late"])     # same session again replaces, not duplicates
-    entries = json.loads((tmp_path / "rq" / "_history" / "crash.json").read_text(encoding="utf-8"))
+    entries = json.loads((tmp_path / "rq" / "_history" / "demo_course.json").read_text(encoding="utf-8"))
     assert len(entries) == 1 and entries[0]["counts"]["late"] == 2
 
 
 def test_history_and_summary_never_hold_student_names(monkeypatch, cfg, tmp_path):
     s = _run(monkeypatch, cfg, tmp_path, ["Present"] * 3)
-    blob = (tmp_path / "rq" / "_history" / "crash.json").read_text(encoding="utf-8") + json.dumps(s.__dict__)
+    blob = (tmp_path / "rq" / "_history" / "demo_course.json").read_text(encoding="utf-8") + json.dumps(s.__dict__)
     assert "Ahmed" not in blob and "Sara" not in blob
 
 

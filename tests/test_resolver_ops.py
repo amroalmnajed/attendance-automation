@@ -41,7 +41,7 @@ def _enqueue_sample(rq: ReviewQueue, upload_id: str, raw_name: str = "Test Stude
 
     return rq.enqueue(
         upload_id=upload_id,
-        course="crash",
+        course="demo_course",
         session=1,
         image_ref="test.jpg",
         ocr_row=ocr_row,
@@ -54,7 +54,7 @@ def _make_fake_session():
     sess = MagicMock()
     sess.session_col = "D"
     sess.type_col = None
-    sess.course = "crash"
+    sess.course = "demo_course"
     sess.sheet_id = "sheet1"
     sess.tab = "tab1"
     return sess
@@ -207,7 +207,7 @@ def test_resolve_item_success_flow(tmp_dir):
     assert res.error is None
 
     # Check alias learned
-    mock_alias.learn.assert_called_once_with("crash", "Paper Raw", "Candidate One")
+    mock_alias.learn.assert_called_once_with("demo_course", "Paper Raw", "Candidate One")
 
     # Check item is resolved in queue
     item = rq.get(upload_id, item_id)
