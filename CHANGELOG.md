@@ -3,6 +3,15 @@
 Newest first. Phases follow the feature plan (Phase 1 cleanup, 2 input, 3 accuracy, 4 operations).
 Test counts are `pytest -q` totals.
 
+## Remove finished `crash` and `main` courses
+
+### Changed
+- Removed remaining live references to finished `crash` and `main` courses across CLI, runtime config, webapp, docs, env/secrets examples, and tests (`g10` and `g9` remain).
+- `attendance/cli.py`: derived `--course` choices and wizard course prompts dynamically from `attendance.courses` (fallback `["g10", "g9"]`) via `_valid_courses`, and derived session-type prompting from course layout via `_needs_session_type`.
+- `attendance/absent.py`: changed `DEFAULT_COURSES` to `()` so the absent button is dormant by default while `g9`/`g10` stay hard-excluded and explicit `absent_button.courses` configuration still works.
+- `webapp/runtime.py` & `webapp/config.py`: removed `CRASH_SHEET_ID` and `MAIN_SHEET_ID` from `_RUNTIME_SECRET_KEYS` and updated stale course comments/docstrings.
+- Archived and cleaned `crash`/`main` entries from live course-keyed runtime stores (`archive/crash_main_<YYYYMMDD>/`); unresolved `queue.db` items were counted and left untouched.
+
 ## Zoom Attendance Automation (new feature)
 
 ### Added

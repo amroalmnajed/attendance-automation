@@ -196,7 +196,7 @@ Post-write summary comparison.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | enabled | boolean | true | Enable absent button |
-| courses | list | [crash, main] | Courses to offer button for |
+| courses | list | [] | Courses to offer button for (g9/g10 excluded; dormant unless configured) |
 | min_matched | integer | 3 | Minimum matched names to offer button |
 | block_when_pending_review | boolean | true | Block button when review items pending |
 
@@ -374,8 +374,6 @@ The following environment variables are referenced in the configuration:
 | INBOX_FOLDER_ID | Drive inbox folder ID |
 | FREEAI_API_KEY | FreeAI API key for OCR |
 | OPS_SHEET_ID | Operations/mirror sheet ID |
-| CRASH_SHEET_ID | Crash course sheet ID |
-| MAIN_SHEET_ID | Main course sheet ID |
 | G10_SHEET_ID | G10 course sheet ID |
 | G9_SHEET_ID | G9 course sheet ID |
 | ZOOM_ACCOUNT_ID | Zoom account ID |
