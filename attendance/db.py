@@ -58,7 +58,7 @@ class Course(Base):
     __tablename__ = "courses"
 
     course_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    course_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)  # e.g., "crash", "main", "g10", "g9"
+    course_key: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)  # e.g., "g10", "g9"
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     sheet_id: Mapped[str] = mapped_column(String(100), nullable=False)  # Environment variable key or actual ID
     tab: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -414,7 +414,7 @@ def audit_log_action(
 
 
 def get_course_by_key(session: SASession, course_key: str) -> Optional[Course]:
-    """Get a course by its key (e.g., 'crash', 'main')."""
+    """Get a course by its key (e.g., 'g10', 'g9')."""
     return session.query(Course).filter(Course.course_key == course_key, Course.is_active == True).first()
 
 

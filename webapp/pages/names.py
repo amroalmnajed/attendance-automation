@@ -32,7 +32,7 @@ def _page_names() -> None:
     course_label = COURSES[course_key].label
     st.subheader(f"Course: {course_label}")
 
-    # Session controls (crash & main have no session type; g9 & g10 do)
+    # Session controls (g9 & g10 use typed_pair and require a session type)
     has_types = course_has_session_types(course_key)
     session_type = None
     default_session = detect_next_session_number(course_key)

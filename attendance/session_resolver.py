@@ -142,7 +142,7 @@ def resolve(
     """Resolve the target session column and roster from the live sheet.
 
     Args:
-        course_key: one of "crash", "main", "g10", "g9"
+        course_key: configured course key (e.g., "g10", "g9")
         session_num: the declared session number (1-based) - optional for general resolve
         session_type: the declared session type (required for g9/g10)
         cfg: the full attendance config dict
