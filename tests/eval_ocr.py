@@ -265,6 +265,7 @@ def _base_direct_gemini_cfg(base_ocr: dict[str, Any], model: str, **gemini_overr
     cfg["fallback_to_gemini"] = False
     cfg["send_roster_to_provider"] = True
     gem = dict(cfg.get("gemini") or {})
+    gem["fallback_models"] = []  # evaluate this exact model without silent fallback masking
     gem.update(gemini_overrides)
     cfg["gemini"] = gem
     return cfg
@@ -273,7 +274,7 @@ def _base_direct_gemini_cfg(base_ocr: dict[str, Any], model: str, **gemini_overr
 def build_candidate_configs(
     base_cfg: dict[str, Any],
     *,
-    ablate_model: str = "gemini-3.8-flash",
+    ablate_model: str = "gemini-3.6-flash",
     available_models: Optional[set[str]] = None,
 ) -> tuple[list[CandidateConfig], list[str]]:
     """Return (configs_to_run, skipped_notes)."""
@@ -295,6 +296,11 @@ def build_candidate_configs(
             name="direct:gemini-3.5-flash-lite",
             ocr_cfg=_base_direct_gemini_cfg(base_ocr, "gemini-3.5-flash-lite", temperature=None),
             requires_gemini_model="gemini-3.5-flash-lite",
+        ),
+        CandidateConfig(
+            name="direct:gemini-3.6-flash",
+            ocr_cfg=_base_direct_gemini_cfg(base_ocr, "gemini-3.6-flash", temperature=None),
+            requires_gemini_model="gemini-3.6-flash",
         ),
         CandidateConfig(
             name="direct:gemini-3.8-flash",
@@ -1035,15 +1041,28 @@ def print_dry_plan(
 def _choose_best_direct(reports: list[ConfigReport]) -> str:
     direct = [r for r in reports if r.name.startswith("direct:gemini-3.")]
     if not direct:
-        return "gemini-3.8-flash"
-    # Zero wrong auto-accepts first, highest student & mark accuracy, cheapest tie-break
+        return "gemini-3.6-flash"
+    # Zero wrong auto-accepts & zero failures first, highest student & mark accuracy, cheapest tie-break
     def key(r: ConfigReport):
         model = r.name.split(":", 1)[-1]
         in_cost = MODEL_PRICING_PER_1M.get(model, (99.0, 99.0))[0]
-        return (r.wrong_auto_accepts, -r.student_accuracy, -r.mark_accuracy, in_cost)
+        return (r.wrong_auto_accepts, r.failures_fallbacks, -r.student_accuracy, -r.mark_accuracy, in_cost)
 
     winner = min(direct, key=key)
     return winner.name.split(":", 1)[-1]
+
+
+def _filter_configs(
+    configs: list[CandidateConfig],
+    models_arg: Optional[str],
+    *,
+    no_ablate: bool = False,
+) -> list[CandidateConfig]:
+    out = [c for c in configs if not (no_ablate and c.is_ablation)]
+    if not models_arg:
+        return out
+    tokens = [t.strip().lower() for t in models_arg.split(",") if t.strip()]
+    return [c for c in out if c.is_ablation or any(tok in c.name.lower() for tok in tokens)]
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -1060,6 +1079,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--live", action="store_true", help="Run live API evaluations (calls client.models.list() first)")
     ap.add_argument("--include-unverified", action="store_true", help="Include verified:false cases (reported separately with warning)")
     ap.add_argument("--max-cases", type=int, default=None, help="Limit number of cases evaluated")
+    ap.add_argument("--models", default=None, help="Comma-separated filter of core config names (e.g. direct:gemini-3.5-flash-lite,direct:gemini-3.6-flash)")
+    ap.add_argument("--no-ablate", action="store_true", help="Skip ablation configs")
     ap.add_argument("--quiet", action="store_true", help="Minimal output")
     args = ap.parse_args(argv)
 
@@ -1102,6 +1123,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if not args.live:
         configs, _ = build_candidate_configs(base_cfg)
+        configs = _filter_configs(configs, args.models, no_ablate=args.no_ablate)
         print_dry_plan(verified, unverified, total_in_file, configs, include_unverified=args.include_unverified)
         return 0
 
@@ -1116,20 +1138,21 @@ def main(argv: Optional[list[str]] = None) -> int:
     for s in skipped:
         print(f"  [SKIPPED] {s}")
 
-    core_configs = [c for c in base_configs if not c.is_ablation]
+    core_configs = _filter_configs([c for c in base_configs if not c.is_ablation], args.models)
 
     def _run_suite(cases_list: list[dict[str, Any]], label: str) -> list[ConfigReport]:
         core_reports: list[ConfigReport] = []
         for cfg_spec in core_configs:
             outs = [evaluate_case(case, base_cfg, cfg_spec.ocr_cfg) for case in cases_list]
             core_reports.append(aggregate_outcomes(cfg_spec.name, outs))
-        best_model = _choose_best_direct(core_reports)
-        ablate_all, _ = build_candidate_configs(base_cfg, ablate_model=best_model, available_models=available)
-        ablate_configs = [c for c in ablate_all if c.is_ablation]
         ablate_reports: list[ConfigReport] = []
-        for cfg_spec in ablate_configs:
-            outs = [evaluate_case(case, base_cfg, cfg_spec.ocr_cfg) for case in cases_list]
-            ablate_reports.append(aggregate_outcomes(cfg_spec.name, outs))
+        if not args.no_ablate:
+            best_model = _choose_best_direct(core_reports)
+            ablate_all, _ = build_candidate_configs(base_cfg, ablate_model=best_model, available_models=available)
+            ablate_configs = [c for c in ablate_all if c.is_ablation]
+            for cfg_spec in ablate_configs:
+                outs = [evaluate_case(case, base_cfg, cfg_spec.ocr_cfg) for case in cases_list]
+                ablate_reports.append(aggregate_outcomes(cfg_spec.name, outs))
         all_reports = core_reports + ablate_reports
         print(format_report_table(all_reports, title=label))
         return all_reports

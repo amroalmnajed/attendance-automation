@@ -243,3 +243,25 @@ def test_prefill_draft_cases_deduplicates_skips_dummies_and_overlays_resolutions
     assert case["expected"][1]["student"] == "Sara Mohamed Nour"
     assert case["expected"][1]["mark"] == "Late"
     assert case["expected"][1]["draft_status"] == "human_resolved"
+
+
+def test_direct_config_clears_fallbacks_and_filter_models(tmp_path, capsys):
+    base_cfg = {"attendance": {"ocr": {"gemini": {"fallback_models": ["m1", "m2"]}}}}
+    configs, _ = eval_ocr.build_candidate_configs(base_cfg)
+    direct_36 = next(c for c in configs if c.name == "direct:gemini-3.6-flash")
+    assert direct_36.ocr_cfg["gemini"]["fallback_models"] == []
+
+    # _choose_best_direct must prefer zero-failure working models over higher-accuracy failed ones
+    r_failed = eval_ocr.ConfigReport("direct:gemini-3.8-flash", 2, 1.0, 1.0, 1.0, 0, 0.0, 0.0, 0, 0, 0, 0.0, failures_fallbacks=2)
+    r_clean = eval_ocr.ConfigReport("direct:gemini-3.5-flash-lite", 2, 1.0, 0.9, 0.9, 0, 0.1, 0.0, 100, 100, 100, 0.001, failures_fallbacks=0)
+    assert eval_ocr._choose_best_direct([r_failed, r_clean]) == "gemini-3.5-flash-lite"
+
+    cases_path = tmp_path / "cases.yaml"
+    cases_path.write_text("cases: []\n", encoding="utf-8")
+    rc = eval_ocr.main(["--cases", str(cases_path), "--models", "direct:gemini-3.5-flash-lite,direct:gemini-3.6-flash", "--no-ablate"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "direct:gemini-3.5-flash-lite" in out
+    assert "direct:gemini-3.6-flash" in out
+    assert "direct:gemini-3.8-flash" not in out
+    assert "ablate:" not in out
