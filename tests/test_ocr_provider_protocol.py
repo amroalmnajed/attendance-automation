@@ -19,6 +19,8 @@ from attendance.ocr import (
     OcrProvider,
     OcrRow,
     OcrUnavailableError,
+    _build_config,
+    build_gemini_provider,
     build_provider,
     _gemini_structure_ocr_text,
 )
@@ -266,3 +268,247 @@ def test_image_workflow_no_fallback_when_flag_is_false(monkeypatch):
             raw_bytes=b"raw",
             preprocess_cfg={},
         )
+
+
+# ─── 5. Gemini config-driven options, fallbacks, usage metadata ───────────────
+
+def test_build_config_omits_temperature_when_none_and_passes_options():
+    """temperature=None omits 'temperature' from GenerateContentConfig kwargs; set options convert to SDK enums."""
+    from google.genai import types as gtypes
+
+    captured_calls = []
+
+    def _fake_gcc(**kwargs):
+        captured_calls.append(kwargs)
+        return SimpleNamespace(**kwargs)
+
+    fake_gtypes = SimpleNamespace(
+        GenerateContentConfig=_fake_gcc,
+        MediaResolution=gtypes.MediaResolution,
+        ThinkingConfig=gtypes.ThinkingConfig,
+        ThinkingLevel=gtypes.ThinkingLevel,
+    )
+
+    _build_config(fake_gtypes, structured=True, temperature=None, media_resolution="high", thinking_level="low")
+    _build_config(fake_gtypes, structured=False, temperature=0.0)
+
+    assert "temperature" not in captured_calls[0]
+    assert captured_calls[0]["media_resolution"] == gtypes.MediaResolution.MEDIA_RESOLUTION_HIGH
+    assert isinstance(captured_calls[0]["thinking_config"], gtypes.ThinkingConfig)
+    assert captured_calls[0]["thinking_config"].thinking_level == gtypes.ThinkingLevel.LOW
+    assert captured_calls[0]["response_mime_type"] == "application/json"
+
+    assert captured_calls[1]["temperature"] == 0.0
+    assert "media_resolution" not in captured_calls[1]
+    assert "thinking_config" not in captured_calls[1]
+    assert "response_mime_type" not in captured_calls[1]
+
+
+def test_build_config_unsupported_sdk_features_warn_and_continue(monkeypatch):
+    """Older google-genai without media_resolution / ThinkingConfig warns cleanly and still builds config."""
+    warnings_logged = []
+    monkeypatch.setattr(
+        "attendance.ocr.log.warning",
+        lambda event, **kw: warnings_logged.append((event, kw)),
+    )
+
+    class _LegacyGenerateContentConfig:
+        model_fields = {"max_output_tokens": None, "temperature": None}
+
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    legacy_gtypes = SimpleNamespace(GenerateContentConfig=_LegacyGenerateContentConfig)
+    cfg = _build_config(
+        legacy_gtypes,
+        structured=False,
+        temperature=None,
+        media_resolution="medium",
+        thinking_level="minimal",
+    )
+    assert "media_resolution" not in cfg.kwargs
+    assert "thinking_config" not in cfg.kwargs
+    assert "temperature" not in cfg.kwargs
+    events = [ev for ev, _ in warnings_logged]
+    assert events.count("gemini_feature_unsupported") == 2
+
+
+def test_gemini_provider_fallback_order_and_usage_metadata():
+    """Fallback list order is honored on 429, 503, 404, and empty replies; last_usage captures tokens."""
+    called_models = []
+    valid_payload = json.dumps([
+        {"raw_name": "Youssef Adel", "status_mark": "P", "confidence": 0.94, "row_index": 1}
+    ])
+
+    class _StatusErr(Exception):
+        def __init__(self, msg: str, status_code: int):
+            super().__init__(msg)
+            self.status_code = status_code
+
+    def _fake_generate_content(*, model, contents, config):
+        called_models.append(model)
+        if model == "m-primary-429":
+            raise _StatusErr("429 RESOURCE_EXHAUSTED", 429)
+        if model == "m-fb-503":
+            raise _StatusErr("503 UNAVAILABLE", 503)
+        if model == "m-fb-404":
+            raise _StatusErr("404 NOT_FOUND", 404)
+        if model == "m-fb-empty":
+            return SimpleNamespace(text="", usage_metadata=None)
+        return SimpleNamespace(
+            text=valid_payload,
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=1200,
+                candidates_token_count=350,
+                thoughts_token_count=45,
+                total_token_count=1595,
+            ),
+        )
+
+    provider = GeminiProvider(
+        model="m-primary-429",
+        fallback_models=["m-fb-503", "m-fb-404", "m-fb-empty", "m-fb-winner"],
+        max_attempts=1,
+        base_s=0.0,
+        cap_s=0.0,
+    )
+    provider._client = SimpleNamespace(
+        models=SimpleNamespace(generate_content=_fake_generate_content)
+    )
+
+    rows = provider.read(b"\xff\xd8\xff\xe0test")
+    assert len(rows) == 1
+    assert rows[0].raw_name == "Youssef Adel"
+    assert called_models == ["m-primary-429", "m-fb-503", "m-fb-404", "m-fb-empty", "m-fb-winner"]
+    assert provider.last_usage == {
+        "model": "m-fb-winner",
+        "prompt_tokens": 1200,
+        "output_tokens": 350,
+        "thoughts_tokens": 45,
+        "total_tokens": 1595,
+        "fallbacks": 4,
+        "calls": 5,
+    }
+
+
+def test_build_gemini_provider_shared_settings_and_deprecated_alias(monkeypatch):
+    """build_gemini_provider shares gemini settings across primary, fallback, and workflow second pass."""
+    from attendance import image_workflow
+
+    warnings_logged = []
+    monkeypatch.setattr(
+        "attendance.ocr.log.warning",
+        lambda event, **kw: warnings_logged.append((event, kw)),
+    )
+
+    cfg = {
+        "provider": "gemini",
+        "model": "gemini-3.8-flash",
+        "min_confidence": 0.8,
+        "gemini": {
+            "temperature": None,
+            "media_resolution": "medium",
+            "thinking_level": "minimal",
+            "fallback_models": ["gemini-3.8-flash", "gemini-3.5-flash-lite"],
+        },
+        "gemini_fallback_model": "gemini-legacy-fb",
+    }
+
+    primary = build_provider(cfg)
+    assert isinstance(primary, GeminiProvider)
+    assert primary.model_name == "gemini-3.8-flash"
+    assert primary.temperature is None
+    assert primary.media_resolution == "medium"
+    assert primary.thinking_level == "minimal"
+    assert primary.fallback_models == ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+
+    fb = build_gemini_provider(cfg, for_fallback=True)
+    assert fb.model_name == "gemini-legacy-fb"
+    assert fb.temperature is None
+    assert fb.media_resolution == "medium"
+    assert fb.thinking_level == "minimal"
+    assert any(ev == "deprecated_ocr_config_key" for ev, _ in warnings_logged)
+
+    # Workflow fallback & second pass inherit the same gemini settings block
+    seen_providers = []
+
+    class _FreeAIFail:
+        def read(self, image_bytes, roster=None):
+            raise OcrUnavailableError("down")
+
+    class _FakeSecondPassProvider:
+        def __init__(self, p: GeminiProvider):
+            seen_providers.append(p)
+
+        def read(self, image_bytes, roster=None):
+            return [
+                OcrRow(raw_name="Low Conf", status_mark="P", confidence=0.4, row_index=1)
+            ]
+
+    monkeypatch.setattr("attendance.ocr.GeminiProvider", lambda **kw: _FakeSecondPassProvider(SimpleNamespace(**kw)))
+    wf_cfg = {
+        "passes": 2,
+        "second_pass": {"mode": "low_confidence", "provider": "gemini", "model": "gemini-3.8-flash"},
+        "min_confidence": 0.75,
+        "retry_preprocessing": False,
+        "fallback_to_gemini": True,
+        "gemini": {
+            "temperature": None,
+            "media_resolution": "low",
+            "thinking_level": "low",
+            "fallback_models": ["gemini-3.8-flash"],
+        },
+    }
+    rows = image_workflow._read_sheet(
+        image_bytes=b"img",
+        provider=_FreeAIFail(),
+        roster_names=["Low Conf"],
+        ocr_cfg=wf_cfg,
+        min_conf=0.75,
+        upload_id="u_shared",
+        raw_bytes=b"raw",
+        preprocess_cfg={},
+    )
+    assert len(rows) == 1
+    assert len(seen_providers) == 2  # 1 fallback + 1 second pass
+    for p_args in seen_providers:
+        assert p_args.temperature is None
+        assert p_args.media_resolution == "low"
+        assert p_args.thinking_level == "low"
+        assert p_args.fallback_models == ["gemini-3.8-flash"]
+
+
+def test_freeai_provider_sends_model_and_forwards_gemini_settings(monkeypatch):
+    """FreeAIProvider must send data={'model': ...} to /v1/ocr/ and forward stage-2 Gemini config."""
+    monkeypatch.setenv("FREEAI_API_KEY", "test-key-123")
+    post_calls = []
+    stage2_calls = []
+
+    def _fake_post(*args, **kwargs):
+        post_calls.append(kwargs)
+        return _make_requests_response(text="Ahmed Hassan P", status_code=200)
+
+    def _fake_structure(raw_text, roster, **kwargs):
+        stage2_calls.append((raw_text, roster, kwargs))
+        return _SAMPLE_ROWS
+
+    monkeypatch.setattr("attendance.ocr._requests.post", _fake_post)
+    monkeypatch.setattr("attendance.ocr._gemini_structure_ocr_text", _fake_structure)
+
+    provider = build_provider({
+        "provider": "freeai",
+        "model": "got-ocr2",
+        "gemini": {
+            "model": "gemini-3.8-flash",
+            "temperature": None,
+            "thinking_level": "low",
+        },
+    })
+    assert isinstance(provider, FreeAIProvider)
+    rows = provider.read(b"\xff\xd8\xff", roster=["Ahmed Hassan"])
+
+    assert rows == _SAMPLE_ROWS
+    assert post_calls[0]["data"] == {"model": "got-ocr2"}
+    assert stage2_calls[0][2]["model"] == "gemini-3.8-flash"
+    assert stage2_calls[0][2]["temperature"] is None
+    assert stage2_calls[0][2]["thinking_level"] == "low"

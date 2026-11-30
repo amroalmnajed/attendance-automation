@@ -81,12 +81,8 @@ def _read_sheet(*, dry_run: bool = False, **kwargs) -> list[OcrRow]:
                 "ocr_primary_unavailable_falling_back_to_gemini",
                 extra={"detail": "⚠️ Primary OCR unavailable — falling back to Gemini."},
             )
-            from attendance.ocr import GeminiProvider
-            gemini_provider = GeminiProvider(
-                model=ocr_cfg.get("gemini_fallback_model", "gemini-3.1-flash-lite"),
-                timeout_s=float(ocr_cfg.get("timeout_s", 60)),
-                max_attempts=int(ocr_cfg.get("max_attempts", 3)),
-            )
+            from attendance.ocr import build_gemini_provider
+            gemini_provider = build_gemini_provider(ocr_cfg, for_fallback=True)
             fallback_kwargs = dict(kwargs)
             fallback_kwargs["provider"] = gemini_provider
             return _read_sheet_inner(**fallback_kwargs)

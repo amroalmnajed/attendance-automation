@@ -3,6 +3,14 @@
 Newest first. Phases follow the feature plan (Phase 1 cleanup, 2 input, 3 accuracy, 4 operations).
 Test counts are `pytest -q` totals.
 
+## OCR Configurability & Evaluation Harness
+
+### Added
+- `tests/eval_ocr.py`: end-to-end OCR evaluation harness (`--bootstrap` to draft unverified cases from resolved review items, offline dry plan by default, `--live` with `client.models.list()` preflight and ablation configs).
+- `attendance.ocr.gemini` config block (`temperature`, `media_resolution`, `thinking_level`, `fallback_models`) validated in `attendance/config_model.py` (`GeminiOcrConfig`) with SDK feature detection in `attendance/ocr.py`.
+- `build_gemini_provider()` in `attendance/ocr.py`: single builder shared by `build_provider`, targeted second pass, and workflow fallback in `attendance/image_workflow.py` (with `gemini_fallback_model` preserved as a deprecated alias).
+- `FreeAIProvider`: sends `model` in `/v1/ocr/` multipart form data and reads the stage-2 Gemini model from config instead of hard-coding it.
+
 ## Zoom Attendance Automation (new feature)
 
 ### Added

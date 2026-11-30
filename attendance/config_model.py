@@ -117,11 +117,38 @@ class SecondPassConfig(BaseConfigModel):
     include_unmatched: Optional[bool] = True
 
 
+class GeminiOcrConfig(BaseConfigModel):
+    temperature: Optional[float] = 0.0
+    media_resolution: Optional[str] = None
+    thinking_level: Optional[str] = None
+    fallback_models: Optional[List[str]] = None
+
+    @model_validator(mode="after")
+    def _validate_gemini_fields(self) -> "GeminiOcrConfig":
+        if self.temperature is not None and not (0.0 <= float(self.temperature) <= 2.0):
+            raise ValueError(f"gemini.temperature must be between 0.0 and 2.0, got {self.temperature!r}")
+        if self.media_resolution is not None:
+            val = str(self.media_resolution).strip().lower()
+            if val not in {"low", "medium", "high"}:
+                raise ValueError(
+                    f"gemini.media_resolution must be low|medium|high, got {self.media_resolution!r}"
+                )
+        if self.thinking_level is not None:
+            val = str(self.thinking_level).strip().lower()
+            if val not in {"minimal", "low", "medium", "high"}:
+                raise ValueError(
+                    f"gemini.thinking_level must be minimal|low|medium|high, got {self.thinking_level!r}"
+                )
+        return self
+
+
 class OcrConfig(BaseConfigModel):
     provider: Optional[str] = "gemini"
     model: Optional[str] = "gemini-3.5-flash"
     freeai_api_key_env: Optional[str] = "FREEAI_API_KEY"
     fallback_to_gemini: Optional[bool] = True
+    gemini_fallback_model: Optional[str] = None  # deprecated alias for gemini.fallback_models[0]
+    gemini: Optional[GeminiOcrConfig] = None
     passes: Optional[int] = 2
     timeout_s: Optional[int] = 60
     max_attempts: Optional[int] = 3
