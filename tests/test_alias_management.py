@@ -91,12 +91,12 @@ def test_admin_ids_from_config_and_env_ignore_junk():
 def _run(monkeypatch, cfg, tmp_path, dry_run):
     cfg["attendance"]["match"]["learn_aliases"] = True
     cfg["attendance"]["match"]["aliases_file"] = str(tmp_path / "al.json")
-    (tmp_path / "al.json").write_text(json.dumps({"crash": {"ahmed ali": {"Ahmed Hassan Ali": 1}}}), encoding="utf-8")
+    (tmp_path / "al.json").write_text(json.dumps({"demo_course": {"ahmed ali": {"Ahmed Hassan Ali": 1}}}), encoding="utf-8")
     cfg_path = tmp_path / "cfg.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
-    monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(FakeWS([""] * 6), course="crash"))
+    monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(FakeWS([""] * 6), course="demo_course"))
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
-    text_workflow.run_text(names=["Ahmed Ali"], course="crash", session_num=3, dry_run=dry_run,
+    text_workflow.run_text(names=["Ahmed Ali"], course="demo_course", session_num=3, dry_run=dry_run,
                       config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"))
 
 
@@ -105,4 +105,4 @@ def test_text_workflow_stamps_last_used_on_real_runs_only(monkeypatch, cfg, tmp_
     assert not (tmp_path / "al.meta.json").exists()
     _run(monkeypatch, cfg, tmp_path, dry_run=False)
     meta = json.loads((tmp_path / "al.meta.json").read_text(encoding="utf-8"))
-    assert meta["crash"]["ahmed ali"]["last_used"]
+    assert meta["demo_course"]["ahmed ali"]["last_used"]

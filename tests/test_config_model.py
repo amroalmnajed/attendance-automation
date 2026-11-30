@@ -46,7 +46,7 @@ def test_health_config_defaults():
 
 
 def test_course_single_layout_no_types():
-    c = CourseConfig(layout="single", sheet_id_env="CRASH_SHEET_ID")
+    c = CourseConfig(layout="single", sheet_id_env="DEMO_SHEET_ID")
     assert c.layout == "single"
     assert c.types is None
 
@@ -76,7 +76,7 @@ def test_validate_cfg_success():
         "core": {"app": {"env": "prod"}},
         "attendance": {
             "courses": {
-                "crash": {"sheet_id_env": "CRASH_SHEET_ID", "layout": "single"},
+                "demo_course": {"sheet_id_env": "DEMO_SHEET_ID", "layout": "single"},
             }
         },
     }
