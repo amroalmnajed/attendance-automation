@@ -207,7 +207,7 @@ def _render_absent_offer() -> None:
             if not require_write_access(dry_run=bool(rec.get("dry_run")), course=rec.get("course")):
                 return
             actor = get_authenticated_actor()
-            with st.spinner("Writing absent marks…")
+            with st.spinner("Writing absent marks…"):
                 res = mark_missing_absent(sel_upload_id, cfg=cfg, review_dir=review_dir, resolved_by=actor)
                 if res.ok:
                     tag = "🧪 [DRY-RUN] " if res.dry_run else "✅ "
