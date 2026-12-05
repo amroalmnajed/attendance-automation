@@ -6,6 +6,7 @@ from attendance.normalizer import canonical_mark, normalize_for_matching
 ROSTER = [("Baraa Ahmed Salem", 5), ("Baraa Ahmed Nour", 6), ("Yassin Wael", 7)]
 
 
+import json
 import tempfile
 import shutil
 from pathlib import Path
