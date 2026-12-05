@@ -163,6 +163,11 @@ def _process_names(
     dry_run: bool,
 ) -> None:
     """Process the parsed names through the text workflow."""
+    from webapp.auth import get_authenticated_actor, require_write_access
+    if not require_write_access(dry_run=dry_run, course=course_key):
+        return
+    actor = get_authenticated_actor()
+
     # Split into names and marks lists
     names, marks = split_names_and_marks(parsed)
 
@@ -189,6 +194,7 @@ def _process_names(
                 dry_run=dry_run,
                 config_path=CONFIG_PATH,
                 progress=progress,
+                resolved_by=actor,
             )
 
             # Display results
