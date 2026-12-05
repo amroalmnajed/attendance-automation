@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
-from pathlib import Path
 from typing import Optional
 
 from sqlalchemy.exc import SQLAlchemyError
