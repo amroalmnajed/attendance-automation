@@ -268,6 +268,7 @@ def run(
     config_path: str = "config/attendance.yaml",
     review_store_dir: str = "review_queue",
     progress: Optional[ProgressFn] = None,
+    resolved_by: Optional[str] = None,
 ) -> RunSummary:
     """Execute the full attendance workflow for a single image."""
     cfg = load_config(config_path)
@@ -347,6 +348,7 @@ def run(
         summary=summary,
         session_info=session_info,
         progress=progress,
+        resolved_by=resolved_by,
     )
 
 
@@ -361,6 +363,7 @@ def run_multi(
     config_path: str = "config/attendance.yaml",
     review_store_dir: str = "review_queue",
     progress: Optional[ProgressFn] = None,
+    resolved_by: Optional[str] = None,
 ) -> RunSummary:
     """Run the workflow over SEVERAL photos of one attendance sheet as ONE upload.
 
@@ -378,6 +381,7 @@ def run_multi(
             image_path=image_paths[0], course=course, session_num=session_num,
             session_type=session_type, dry_run=dry_run, force=force,
             config_path=config_path, review_store_dir=review_store_dir,
+            resolved_by=resolved_by,
         )
 
     cfg = load_config(config_path)
@@ -477,4 +481,5 @@ def run_multi(
         summary=summary,
         session_info=session_info,
         progress=progress,
+        resolved_by=resolved_by,
     )
