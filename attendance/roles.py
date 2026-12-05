@@ -139,7 +139,7 @@ def _get_db_role(uid: Optional[Any]) -> Optional[str]:
     return None
 
 
-def _get_db_course_permissions(uid: Optional[int], course_id: Optional[int]) -> Optional[str]:
+def _get_db_course_permissions(uid: Optional[Any], course_id: Optional[int]) -> Optional[str]:
     """Get user's permission level for a specific course from database.
 
     Database errors propagate so the caller can fail closed instead of
