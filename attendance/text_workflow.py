@@ -34,6 +34,7 @@ def run_text(
     config_path: str = "config/attendance.yaml",
     review_store_dir: str = "review_queue",
     marks: Optional[list[Optional[str]]] = None,
+    resolved_by: Optional[str] = None,
 ) -> RunSummary:
     """Execute the attendance workflow using a provided list of names.
 
@@ -80,4 +81,5 @@ def run_text(
         image_path="text_input",
         review_store_dir=review_store_dir,
         summary=summary,
+        resolved_by=resolved_by,
     )
