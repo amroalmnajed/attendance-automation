@@ -100,12 +100,18 @@ class VariantSuggestions:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(self._path, {"version": 1, "items": items})
 
-    def record(self, course: str, raw_name: str, roster_name: str, min_similarity: float = 0.7) -> int:
-        """Count one reviewer decision. Returns how many token pairs were recorded/updated."""
+    def record(
+        self, course: str, raw_name: str, roster_name: str,
+        min_similarity: float = 0.7, *, decision_id: str | None = None,
+    ) -> int:
+        """Count a reviewer decision and retain its source for safe reversal."""
         pairs = token_pairs(raw_name, roster_name, min_similarity)
         if not pairs:
             return 0
-        self._upsert([(p, r, 1, course, f"{raw_name} → {roster_name}") for p, r in pairs])
+        self._upsert(
+            [(p, r, 1, course, f"{raw_name} → {roster_name}") for p, r in pairs],
+            decision_id=decision_id,
+        )
         return len(pairs)
 
     def import_pairs(self, rows: list[dict], min_similarity: float = 0.7) -> int:
@@ -118,7 +124,9 @@ class VariantSuggestions:
                             f"{s.get('raw_paper', '')} → {s.get('roster_name', '')}"))
         return self._upsert(ups, absolute=True)
 
-    def _upsert(self, ups: list[tuple], absolute: bool = False) -> int:
+    def _upsert(
+        self, ups: list[tuple], absolute: bool = False, decision_id: str | None = None
+    ) -> int:
         today = date.today().isoformat()
         n = 0
         with file_lock(self._path):
@@ -131,6 +139,11 @@ class VariantSuggestions:
                           "first_seen": today, "status": "pending"}
                     items.append(it)
                     by_key[(pt, rt)] = it
+                contributions = it.setdefault("decision_contributions", {})
+                if decision_id:
+                    if decision_id in contributions:
+                        continue
+                    contributions[decision_id] = int(count)
                 it["count"] = max(int(it.get("count", 0)), count) if absolute else int(it.get("count", 0)) + count
                 if course and course not in it.setdefault("courses", []):
                     it["courses"].append(course)
@@ -138,6 +151,38 @@ class VariantSuggestions:
                 n += 1
             self._save(items)
         return n
+
+    def revoke_decision(self, decision_id: str, variants_file: str | None = None) -> int:
+        """Revoke pending suggestions and approved YAML variants tied to a decision."""
+        if not decision_id:
+            return 0
+        removed = 0
+        deactivate: list[tuple[str, str]] = []
+        with file_lock(self._path):
+            items = self._load()
+            retained = []
+            for item in items:
+                contributions = item.get("decision_contributions")
+                if not isinstance(contributions, dict) or decision_id not in contributions:
+                    retained.append(item)
+                    continue
+                count = max(1, int(contributions.pop(decision_id, 1)))
+                item["count"] = max(0, int(item.get("count", 0)) - count)
+                removed += 1
+                if item["count"] <= 0:
+                    if item.get("status") == "approved":
+                        deactivate.append((str(item.get("paper_token", "")), str(item.get("roster_token", ""))))
+                        item["status"] = "suspended"
+                        retained.append(item)
+                    # Pending/rejected suggestions with no remaining source are removed.
+                else:
+                    retained.append(item)
+            self._save(retained)
+        if variants_file:
+            for paper_token, roster_token in deactivate:
+                if remove_approved_variant(paper_token, roster_token, variants_file):
+                    removed += 1
+        return removed
 
     def pending(self, min_count: int = 1) -> list[dict]:
         rows = [i for i in self._load() if i.get("status", "pending") == "pending" and int(i.get("count", 0)) >= min_count]
@@ -152,6 +197,56 @@ class VariantSuggestions:
                     self._save(items)
                     return True
         return False
+
+
+def remove_approved_variant(paper_token: str, roster_token: str, variants_path: str) -> bool:
+    """Remove only an approved learned token pair from YAML, preserving other sections."""
+    p = Path(variants_path)
+    if not p.exists():
+        return False
+    raw = p.read_text(encoding="utf-8")
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    data = yaml.safe_load(raw) or {}
+    learned = data.get(LEARNED_SECTION) if isinstance(data, dict) else None
+    if not isinstance(learned, dict):
+        return False
+    target_canonical = next((c for c in learned if normalize_latin(str(c)) == roster_token), None)
+    if target_canonical is None:
+        return False
+    current = learned.get(target_canonical, [])
+    current_list = [current] if isinstance(current, str) else list(current or [])
+    updated = [v for v in current_list if normalize_latin(str(v)) != paper_token]
+    if len(updated) == len(current_list):
+        return False
+    raw_lines = raw.replace("\r\n", "\n").split("\n")
+    start = next((i for i, line in enumerate(raw_lines) if line.startswith(f"{LEARNED_SECTION}:")), None)
+    if start is None:
+        return False
+    end = next(
+        (j for j in range(start + 1, len(raw_lines))
+         if raw_lines[j] and not raw_lines[j][0].isspace() and not raw_lines[j].startswith("#")),
+        len(raw_lines),
+    )
+    updated_learned = dict(learned)
+    if updated:
+        updated_learned[target_canonical] = updated
+    else:
+        updated_learned.pop(target_canonical, None)
+    block = [HEADER] + [
+        line for canonical, variants in updated_learned.items()
+        for line in [f"  {canonical}:"] + [f"    - {value}" for value in ([variants] if isinstance(variants, str) else variants or [])]
+    ]
+    new_lines = raw_lines[:start] + block + [""] + raw_lines[end:]
+    new_text = newline.join(new_lines)
+    yaml.safe_load(new_text)
+    shutil.copy2(p, p.with_name(p.name + ".bak"))
+    p.write_text(new_text, encoding="utf-8", newline="")
+    try:
+        from attendance import normalizer
+        normalizer.reload_variant_tables(str(p))
+    except Exception:
+        pass
+    return True
 
 
 def existing_variants(variants_path: str) -> dict[str, str]:
@@ -215,13 +310,17 @@ def approve(paper_token: str, roster_token: str, variants_path: str) -> str:
     return "added"
 
 
-def record_resolution(cfg: dict, course: str, raw_name: str, roster_name: str) -> int:
+def record_resolution(
+    cfg: dict, course: str, raw_name: str, roster_name: str, *, decision_id: str | None = None
+) -> int:
     """Called after a reviewer resolves a name. Never raises; records suggestions only (no effect on matching)."""
     try:
         s = settings(cfg)
         if not s["enabled"] or not raw_name or not roster_name:
             return 0
-        return VariantSuggestions(s["file"]).record(course, raw_name, roster_name, s["min_similarity"])
+        return VariantSuggestions(s["file"]).record(
+            course, raw_name, roster_name, s["min_similarity"], decision_id=decision_id
+        )
     except Exception as exc:
         log.warning("variant_record_failed", extra={"error": str(exc)})
         return 0
