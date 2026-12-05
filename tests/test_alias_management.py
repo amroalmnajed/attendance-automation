@@ -96,8 +96,9 @@ def _run(monkeypatch, cfg, tmp_path, dry_run):
     cfg_path.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
     monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(FakeWS([""] * 6), course="demo_course"))
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     text_workflow.run_text(names=["Ahmed Ali"], course="demo_course", session_num=3, dry_run=dry_run,
-                      config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"))
+                      config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"), resolved_by="test-actor")
 
 
 def test_text_workflow_stamps_last_used_on_real_runs_only(monkeypatch, cfg, tmp_path):
