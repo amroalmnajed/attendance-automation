@@ -165,6 +165,7 @@ def mark_missing_absent(
     cfg: dict,
     review_dir: str | Path,
     session_info=None,            # injectable for tests; resolved live otherwise
+    resolved_by: Optional[str] = None,
 ) -> AbsentResult:
     from attendance.review_queue import ReviewQueue
     from attendance.session_resolver import resolve
@@ -228,7 +229,10 @@ def mark_missing_absent(
                   old_value=None, new_value=absent_value)
         for name, row in missing
     ]
-    result = batch_write(session_info, cells, upload_id=abs_id, dry_run=dry_run, retry_cfg=retry_cfg)
+    result = batch_write(
+        session_info, cells, upload_id=abs_id, dry_run=dry_run,
+        retry_cfg=retry_cfg, resolved_by=resolved_by,
+    )
     log.info("absent_marked", extra={"upload_id": upload_id, "abs_id": abs_id,
                                       "marked": len(result.written), "dry_run": dry_run})
     return AbsentResult(ok=True, marked=len(result.written), already_filled=filled,
