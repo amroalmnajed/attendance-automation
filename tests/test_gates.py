@@ -32,6 +32,46 @@ def make_review_result(reason: ReasonCode = ReasonCode.MATCH_AMBIGUOUS) -> Match
     )
 
 
+def test_accepted_ocr_row_with_empty_mark_still_becomes_present():
+    """The blank-mark default is applied before gates, once identity is accepted."""
+    from types import SimpleNamespace
+    from attendance.ocr import OcrRow
+    from attendance.row_processor import _process_ocr_row
+
+    accepted = make_accept_result(roster_row=2, roster_name="Ahmed Hassan")
+
+    class _Matcher:
+        def match(self, **kwargs):
+            self.kwargs = kwargs
+            return accepted
+
+    summary = SimpleNamespace(matched=0, flagged=0)
+    matcher = _Matcher()
+    cell, type_cell, candidates = _process_ocr_row(
+        ocr_row=OcrRow(raw_name="Ahmed Hassan", status_mark=None, confidence=0.95, row_index=1),
+        matcher=matcher,
+        session_info=SimpleNamespace(roster=[("Ahmed Hassan", 2)]),
+        course="g10",
+        session_num=10,
+        session_type="Online",
+        min_confidence=0.75,
+        upload_id="upload-blank-mark",
+        image_path="fixture.jpg",
+        review_queue=None,
+        summary=summary,
+        col_data=["", ""],
+        session_col="F",
+        type_col=None,
+        allowed_attendance=ALLOWED,
+        force=False,
+        type_col_data=[],
+    )
+    assert cell is not None
+    assert cell.new_value == "Present"
+    assert type_cell is None
+    assert summary.matched == 1
+
+
 class TestCheckAllGates:
     def test_all_pass(self):
         gate = check_all_gates(
