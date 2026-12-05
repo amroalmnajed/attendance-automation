@@ -159,6 +159,31 @@ def resolve_item(
             cfg=cfg,
         )
 
+        allowed_values = getattr(session_info, "allowed_attendance", None)
+        if not isinstance(allowed_values, (list, tuple)) or not allowed_values:
+            return ResolveResult(
+                success=False,
+                written=False,
+                alias_learned=False,
+                error="Could not validate attendance value: resolved session has no configured allowed values",
+            )
+        canonical_value = next(
+            (
+                str(value).strip()
+                for value in allowed_values
+                if str(value).strip().casefold() == str(attendance_value).strip().casefold()
+            ),
+            None,
+        )
+        if canonical_value is None:
+            return ResolveResult(
+                success=False,
+                written=False,
+                alias_learned=False,
+                error=f"Unsupported attendance value {attendance_value!r}; allowed values: {list(allowed_values)}",
+            )
+        attendance_value = canonical_value
+
         cells = [
             WriteCell(
                 roster_name=roster_name,
