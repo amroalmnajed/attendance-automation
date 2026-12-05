@@ -87,7 +87,7 @@ def _process_ocr_row(
         paper_row_index=ocr_row.row_index,
         min_confidence=min_conf,
         ocr_suggested_name=ocr_row.matched_roster_name,
-        ocr_suggested_confidence=ocr_row.confidence,
+        ocr_suggested_confidence=ocr_row.match_confidence if ocr_row.match_confidence is not None else 0.0,
     )
 
     if ocr_row.conflict_marks:
