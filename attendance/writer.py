@@ -287,16 +287,18 @@ def batch_write(
         from attendance.config_runtime import _load_cfg
         cfg = _load_cfg()
 
-    # Determine user identifier for permission check (prefer resolved_by over user_id)
+    # Every real write must carry a trusted actor. Display names and missing
+    # actors never bypass RBAC; dry-run previews remain available without login.
     user_identifier = resolved_by or user_id
     if not dry_run:
-        _attach_session_metadata(session, cells, str(user_identifier) if user_identifier is not None else None, cfg=cfg)
-
-    # Check permission unless in dry-run mode or no user identifier provided
-    if not dry_run and user_identifier is not None:
+        if user_identifier is None or not str(user_identifier).strip():
+            raise PermissionError("Authenticated actor required for attendance writes")
         course = getattr(session, "course", None)
+        if not isinstance(course, str) or not course.strip():
+            raise PermissionError("Course identity required for attendance writes")
         if not has_permission(user_identifier, "edit_attendance", cfg, course=course):
             raise PermissionError(f"User {user_identifier} does not have edit_attendance permission for course {course}")
+        _attach_session_metadata(session, cells, str(user_identifier), cfg=cfg)
 
     retry = retry_cfg or {}
     written: list[WriteCell] = []
@@ -610,12 +612,15 @@ def batch_write_two_phase(
 
     cfg = _load_cfg()
 
-    # Check permission unless in dry-run mode or no resolved_by provided
+    # Same fail-closed actor boundary as the ordinary writer.
     if not dry_run:
-        _attach_session_metadata(session, cells, resolved_by, cfg=cfg)
-    if not dry_run and resolved_by is not None:
+        if resolved_by is None or not str(resolved_by).strip():
+            raise PermissionError("Authenticated actor required for attendance writes")
+        if not getattr(session, "course", None):
+            raise PermissionError("Course identity required for attendance writes")
         if not has_permission(resolved_by, "edit_attendance", cfg, course=session.course):
             raise PermissionError(f"User {resolved_by} does not have edit_attendance permission for course {session.course}")
+        _attach_session_metadata(session, cells, resolved_by, cfg=cfg)
 
     # Print diff table
     _print_diff(cells, dry_run=dry_run)
