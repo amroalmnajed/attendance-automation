@@ -54,6 +54,8 @@ def _make_fake_session():
     sess = MagicMock()
     sess.session_col = "D"
     sess.type_col = None
+    sess.allowed_attendance = ["Present", "Late", "Absent", "Not complete"]
+    sess.name_col = "A"
     sess.course = "demo_course"
     sess.sheet_id = "sheet1"
     sess.tab = "tab1"
@@ -148,6 +150,31 @@ def test_resolve_item_dry_run_leaves_item_pending(tmp_dir):
     assert not res.alias_learned
     assert mock_writer.batch_write.call_count == 1
     # Item must remain pending in dry-run
+    assert rq.get(upload_id, item_id)["status"] == "pending"
+
+
+def test_unsupported_attendance_value_is_rejected_before_sheet_write(tmp_dir):
+    rq = _make_queue(tmp_dir)
+    upload_id = "u_unsupported"
+    item_id = _enqueue_sample(rq, upload_id)
+    mock_writer = MagicMock()
+
+    with patch("attendance.resolver_ops.session_resolve", return_value=_make_fake_session()):
+        res = resolve_item(
+            upload_id=upload_id,
+            item_id=item_id,
+            chosen_row=4,
+            queue=rq,
+            writer=mock_writer,
+            alias_store=MagicMock(),
+            cfg={"attendance": {}},
+            attendance_value="Excused",
+        )
+
+    assert res.success is False
+    assert res.written is False
+    assert "Unsupported attendance value" in (res.error or "")
+    mock_writer.batch_write.assert_not_called()
     assert rq.get(upload_id, item_id)["status"] == "pending"
 
 
