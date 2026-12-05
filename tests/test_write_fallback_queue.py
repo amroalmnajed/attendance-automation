@@ -26,6 +26,57 @@ def _cell(*args, **kwargs):
     return cell
 
 
+def test_real_write_refuses_missing_actor_before_touching_sheets(tmp_path):
+    class _Session:
+        course = "g9"
+        sheet_id = "sheet"
+        tab = "Tab"
+        name_col = "A"
+        session_num = 1
+        session_col = "B"
+        type_col = None
+
+        def get_worksheet(self):
+            pytest.fail("writer must reject a missing actor before opening the sheet")
+
+    with pytest.raises(PermissionError, match="Authenticated actor required"):
+        batch_write(
+            _Session(),
+            [_cell("Alice", 2, "B", None, "Present")],
+            upload_id="u_no_actor",
+            dry_run=False,
+            cfg={"attendance": {"write": {"retry": {}}}},
+            store_dir=str(tmp_path / "rq"),
+        )
+
+
+def test_real_write_refuses_actor_without_rbac_permission(tmp_path, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: False)
+
+    class _Session:
+        course = "g9"
+        sheet_id = "sheet"
+        tab = "Tab"
+        name_col = "A"
+        session_num = 1
+        session_col = "B"
+        type_col = None
+
+        def get_worksheet(self):
+            pytest.fail("writer must reject an unprivileged actor before opening the sheet")
+
+    with pytest.raises(PermissionError, match="does not have edit_attendance permission"):
+        batch_write(
+            _Session(),
+            [_cell("Alice", 2, "B", None, "Present")],
+            upload_id="u_denied_actor",
+            dry_run=False,
+            resolved_by="unprivileged",
+            cfg={"attendance": {"write": {"retry": {}}}},
+            store_dir=str(tmp_path / "rq"),
+        )
+
+
 def test_enqueue_and_list_pending_writes(tmp_path):
     store_dir = str(tmp_path / "rq")
     cells = [
