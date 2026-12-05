@@ -56,17 +56,16 @@ def _item():
 def test_valid_dlq_retry_reconstructs_exact_session_and_authorizes_actor(monkeypatch):
     resolved = _session()
     calls = {}
-    monkeypatch.setattr("attendance.session_resolver.resolve", lambda **kwargs: (
-        calls.setdefault("resolve", kwargs) or resolved
-    ))
-    # setdefault returns the kwargs dict, so use a dedicated resolver to return the object.
     def _resolve(**kwargs):
         calls["resolve"] = kwargs
         return resolved
+
+    def _allow(actor, permission, cfg, course=None):
+        calls["permission"] = (actor, permission, course)
+        return True
+
     monkeypatch.setattr("attendance.session_resolver.resolve", _resolve)
-    monkeypatch.setattr(writer, "has_permission", lambda actor, permission, cfg, course=None: (
-        calls.setdefault("permission", (actor, permission, course)) is None or True
-    ))
+    monkeypatch.setattr(writer, "has_permission", _allow)
     monkeypatch.setattr(writer, "batch_write", lambda **kwargs: calls.setdefault("write", kwargs))
 
     item = _item()
