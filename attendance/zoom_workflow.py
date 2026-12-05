@@ -73,6 +73,7 @@ def run_zoom(
     review_store_dir: str = "review_queue",
     manual_start_time: Optional[str | datetime] = None,
     progress: Optional[ProgressFn] = None,
+    resolved_by: Optional[str] = None,
 ) -> RunSummary:
     """Execute the attendance workflow for Zoom participant data.
 
@@ -230,6 +231,7 @@ def run_zoom(
         summary=summary,
         progress=progress,
         match_cfg_overrides=zoom_match_overrides,
+        resolved_by=resolved_by,
     )
 
     # Post-processing for non-dry-run
