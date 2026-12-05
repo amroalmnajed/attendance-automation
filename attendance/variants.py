@@ -157,6 +157,7 @@ class VariantSuggestions:
         if not decision_id:
             return 0
         removed = 0
+        changed = False
         deactivate: list[tuple[str, str]] = []
         with file_lock(self._path):
             items = self._load()
@@ -169,6 +170,7 @@ class VariantSuggestions:
                 count = max(1, int(contributions.pop(decision_id, 1)))
                 item["count"] = max(0, int(item.get("count", 0)) - count)
                 removed += 1
+                changed = True
                 if item["count"] <= 0:
                     if item.get("status") == "approved":
                         deactivate.append((str(item.get("paper_token", "")), str(item.get("roster_token", ""))))
@@ -177,7 +179,8 @@ class VariantSuggestions:
                     # Pending/rejected suggestions with no remaining source are removed.
                 else:
                     retained.append(item)
-            self._save(retained)
+            if changed:
+                self._save(retained)
         if variants_file:
             for paper_token, roster_token in deactivate:
                 if remove_approved_variant(paper_token, roster_token, variants_file):
