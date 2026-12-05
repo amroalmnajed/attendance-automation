@@ -403,7 +403,19 @@ def batch_write(
             old_value=cell.old_value,
             new_value=cell.new_value,
             dry_run=dry_run,
+            user=str(user_identifier) if user_identifier is not None else None,
         )
+        if not dry_run:
+            log_write_attendance(
+                upload_id=upload_id,
+                course=session.course,
+                sheet_id=session.sheet_id,
+                tab=session.tab,
+                cell=f"{cell.col}{cell.sheet_row}",
+                old_value=cell.old_value,
+                new_value=cell.new_value,
+                user=str(user_identifier),
+            )
 
     log.info(
         "write_complete",
@@ -760,6 +772,7 @@ def batch_write_two_phase(
             old_value=cell.old_value,
             new_value=cell.new_value,
             dry_run=dry_run,
+            user=resolved_by,
         )
         # Also log to the audit database
         if not dry_run:
