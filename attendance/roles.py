@@ -140,68 +140,67 @@ def _get_db_role(uid: Optional[Any]) -> Optional[str]:
 
 
 def _get_db_course_permissions(uid: Optional[int], course_id: Optional[int]) -> Optional[str]:
-    """Get user's permission level for a specific course from database."""
+    """Get user's permission level for a specific course from database.
+
+    Database errors propagate so the caller can fail closed instead of
+    accidentally treating an outage as an absent permission record.
+    """
     if uid is None or course_id is None:
         return None
 
+    from attendance.db import get_session
+    from attendance.db import CoursePermission, User
+
+    cache = get_cache()
+    cache_key = f"course_perm:{uid}:{course_id}"
+    cached_perm = cache.get(cache_key, "permissions")
+    if cached_perm is not None:
+        return cached_perm
+
+    session = get_session()
     try:
-        from attendance.db import get_session
-        from attendance.db import CoursePermission, User
+        user = session.query(User).filter(User.telegram_id == uid, User.is_active == True).first()
+        if not user:
+            return None
 
-        cache = get_cache()
-        cache_key = f"course_perm:{uid}:{course_id}"
-        cached_perm = cache.get(cache_key, "permissions")
-        if cached_perm is not None:
-            return cached_perm
-
-        session = get_session()
-        try:
-            user = session.query(User).filter(User.telegram_id == uid, User.is_active == True).first()
-            if not user:
-                return None
-
-            perm = session.query(CoursePermission).filter(
-                CoursePermission.user_id == user.user_id,
-                CoursePermission.course_id == course_id
-            ).first()
-            if perm:
-                cache.set(cache_key, perm.permission_level, "permissions", ttl=300)
-                return perm.permission_level
-        finally:
-            session.close()
-    except Exception as exc:
-        log.debug("roles_swallowed", extra={"error": str(exc)})
-
-    return None
+        perm = session.query(CoursePermission).filter(
+            CoursePermission.user_id == user.user_id,
+            CoursePermission.course_id == course_id
+        ).first()
+        if perm:
+            cache.set(cache_key, perm.permission_level, "permissions", ttl=300)
+            return perm.permission_level
+        return None
+    finally:
+        session.close()
 
 
 def _get_course_id_from_key(course_key: str) -> Optional[int]:
-    """Look up course_id from course_key."""
+    """Look up course_id using the ORM's canonical Course.course_key field.
+
+    Database errors propagate to has_course_access(), which denies access.
+    """
     if not course_key:
         return None
 
+    from attendance.db import get_session
+    from attendance.db import Course
+
+    cache = get_cache()
+    cache_key = f"course_id:{course_key}"
+    cached_id = cache.get(cache_key, "permissions")
+    if cached_id is not None:
+        return int(cached_id)
+
+    session = get_session()
     try:
-        from attendance.db import get_session
-        from attendance.db import Course
-
-        cache = get_cache()
-        cache_key = f"course_id:{course_key}"
-        cached_id = cache.get(cache_key, "permissions")
-        if cached_id is not None:
-            return int(cached_id)
-
-        session = get_session()
-        try:
-            course = session.query(Course).filter(Course.key == course_key).first()
-            if course:
-                cache.set(cache_key, str(course.course_id), "permissions", ttl=300)
-                return course.course_id
-        finally:
-            session.close()
-    except Exception as exc:
-        log.debug("roles_swallowed", extra={"error": str(exc)})
-
-    return None
+        course = session.query(Course).filter(Course.course_key == course_key).first()
+        if course:
+            cache.set(cache_key, str(course.course_id), "permissions", ttl=300)
+            return course.course_id
+        return None
+    finally:
+        session.close()
 
 
 def _get_default_role(cfg: Optional[dict]) -> Optional[str]:
@@ -281,49 +280,50 @@ def has_permission(uid: Optional[Any], permission: str, cfg: Optional[dict], env
 
 
 def has_course_access(uid: Optional[Any], course: str, cfg: Optional[dict], env: Optional[dict] = None) -> bool:
-    """Check if a user has access to a specific course.
+    """Check course access without broadening permissions on database failures.
 
-    Checks database for per-course permissions first, falls back to config.
+    Database grants are authoritative when present. Config fallback is allowed
+    only for an explicit user-to-course assignment; an empty assignment map no
+    longer means that every editor can edit every course.
     """
     role = role_of(uid, cfg, env)
     if role is None:
         return False
-
-    # Admins have access to all courses
-    if role == ADMIN:
+    if role in {ADMIN, AUTHORIZED}:
         return True
 
-    # Legacy authorized role has access to all courses
-    if role == AUTHORIZED:
-        return True
+    try:
+        course_id = _get_course_id_from_key(course)
+        if course_id is not None:
+            db_perm = _get_db_course_permissions(uid, course_id)
+            if db_perm is not None:
+                level = str(db_perm).strip().lower()
+                allowed_levels = {"view", "edit", "admin"}
+                if role == EDITOR:
+                    allowed_levels = {"edit", "admin"}
+                return level in allowed_levels
+    except Exception as exc:
+        log.error(
+            "course_permission_lookup_failed",
+            extra={"course": course, "error_type": type(exc).__name__},
+        )
+        return False
 
-    # Check database for per-course permissions
-    course_id = _get_course_id_from_key(course)
-    if course_id:
-        db_perm = _get_db_course_permissions(uid, course_id)
-        if db_perm:
-            # Any permission level (view, edit, admin) grants access
-            return True
-
-    # Fallback to config-based per-course assignments
+    # Legacy fallback: only an explicit assignment to this specific course.
     rbac_cfg = ((cfg or {}).get("attendance") or {}).get("rbac", {})
     if not isinstance(rbac_cfg, dict):
         return False
-
     user_assignments = rbac_cfg.get("user_assignments", {})
-    if not isinstance(user_assignments, dict) or not user_assignments:
-        # If no per-course assignments are configured, editor role has access to all courses
-        return True
-
-    user_key = str(uid).strip().lower() if uid is not None else None
-    if user_key is None:
+    if not isinstance(user_assignments, dict):
         return False
-
-    for u_key, u_courses in user_assignments.items():
-        if str(u_key).strip().lower() == user_key:
-            if isinstance(u_courses, (list, tuple)):
-                return course in u_courses
-
+    user_key = str(uid).strip().lower() if uid is not None else None
+    if not user_key:
+        return False
+    for configured_user, courses in user_assignments.items():
+        if str(configured_user).strip().lower() == user_key:
+            if isinstance(courses, (list, tuple, set)):
+                return any(str(item).strip().lower() == course.strip().lower() for item in courses)
+            return False
     return False
 
 

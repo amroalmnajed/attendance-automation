@@ -48,43 +48,43 @@ def require_login() -> bool:
     return False
 
 
-def check_permission(permission: str, course: str | None = None) -> bool:
-    """Check if the current webapp user has a specific permission.
+def get_authenticated_actor() -> str | None:
+    """Return an actor ID set only by a trusted authentication integration.
 
-    Webapp users are treated as having the "viewer" role by default unless
-    RBAC is configured in attendance.yaml.
-
-    Args:
-        permission: Permission to check (e.g., "view_audit_log", "edit_attendance").
-        course: Optional course name for per-course access control.
-
-    Returns:
-        True if the user has the permission, False otherwise.
+    user_name is deliberately excluded: it is freely entered in the shared-
+    password form and is display-only, not proof of identity. The current
+    shared-password implementation never sets this value.
     """
-    cfg = _load_config()
-    user_name = st.session_state.get("user_name", "webapp-user")
+    actor = st.session_state.get("authenticated_actor_id")
+    if isinstance(actor, str) and actor.strip():
+        return actor.strip()
+    return None
 
-    from attendance.roles import ROLE_PERMISSIONS, allowlist_configured
 
+def check_permission(permission: str, course: str | None = None) -> bool:
+    """Check permission for a trusted actor; display names never confer roles."""
     view_permissions = {"view_attendance", "view_audit_log"}
+    if permission in view_permissions:
+        return True
 
-    rbac_cfg = cfg.get("attendance", {}).get("rbac", {})
-    webapp_users = rbac_cfg.get("webapp_users", {}) if isinstance(rbac_cfg, dict) else {}
-    if not isinstance(webapp_users, dict):
-        webapp_users = {}
-
-    role = webapp_users.get(user_name)
-
-    if not allowlist_configured(cfg) or role is None:
-        # Default-deny for anything destructive: without an explicit role
-        # mapping the webapp user gets read-only access at most.
-        if permission in view_permissions:
-            return True
+    actor = get_authenticated_actor()
+    if actor is None:
         st.error(
-            f"You don't have permission to '{permission}'. "
-            "Ask an admin to grant you a role in attendance.yaml "
-            "(attendance.rbac.webapp_users)."
+            "Attendance writes are disabled because this login does not establish "
+            "an individual authenticated identity. Configure trusted per-user "
+            "authentication before enabling WebApp writes."
         )
         return False
 
-    return permission in ROLE_PERMISSIONS.get(role, set())
+    from attendance.roles import has_permission
+    return has_permission(actor, permission, _load_config(), course=course)
+
+
+def require_write_access(*, dry_run: bool = False) -> bool:
+    """Allow previews; deny real WebApp writes until a trusted actor is present."""
+    if dry_run:
+        return True
+    if not st.session_state.get("authenticated"):
+        st.error("Sign in before processing attendance.")
+        return False
+    return check_permission("edit_attendance")
