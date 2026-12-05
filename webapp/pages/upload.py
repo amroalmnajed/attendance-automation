@@ -186,6 +186,10 @@ def _page_upload() -> None:
         return
 
     if st.button("Process", type="primary", width='stretch'):
+        from webapp.auth import get_authenticated_actor, require_write_access
+        if not require_write_access(dry_run=dry_run, course=course_key):
+            return
+        actor = get_authenticated_actor()
         # Keep files available to the review queue for the lifetime of this runtime.
         # Community Cloud local storage is ephemeral; see webapp/DEPLOY.md.
         review_images_dir = Path("review_images")
@@ -221,6 +225,7 @@ def _page_upload() -> None:
                         dry_run=dry_run,
                         config_path=CONFIG_PATH,
                         progress=progress,
+                        resolved_by=actor,
                     )
                 else:
                     summary = run_multi(
@@ -231,6 +236,7 @@ def _page_upload() -> None:
                         dry_run=dry_run,
                         config_path=CONFIG_PATH,
                         progress=progress,
+                        resolved_by=actor,
                     )
 
                 # Display results
