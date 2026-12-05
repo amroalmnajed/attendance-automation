@@ -15,7 +15,7 @@ def test_run_multi_reports_reading_matching_saving_in_order(env, monkeypatch):
     monkeypatch.setattr(image_workflow, "build_provider", lambda _c: _provider())
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **kw: b)
     s = image_workflow.run_multi(image_paths=env.photos[:2], course="g10", session_num=3, dry_run=False,
-                           config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append)
+                           config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append, resolved_by="test-actor")
     assert s.written == 2
     assert seen == ["reading", "matching", "saving"]
 
@@ -25,7 +25,7 @@ def test_run_single_photo_reports_the_same_stages(env, monkeypatch):
     monkeypatch.setattr(image_workflow, "build_provider", lambda _c: _provider())
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **kw: b)
     image_workflow.run(image_path=env.photos[0], course="g10", session_num=3, dry_run=False,
-                 config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append)
+                 config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append, resolved_by="test-actor")
     assert seen == ["reading", "matching", "saving"]
 
 
@@ -33,7 +33,7 @@ def test_progress_is_optional_and_a_broken_callback_never_breaks_the_run(env, mo
     monkeypatch.setattr(image_workflow, "build_provider", lambda _c: _provider())
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **kw: b)
     kw = dict(image_paths=env.photos[:2], course="g10", session_num=3, dry_run=False,
-              config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"))
+              config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), resolved_by="test-actor")
 
     def boom(stage):
         raise RuntimeError("telegram down")
@@ -45,7 +45,7 @@ def test_dry_run_still_reports_saving(env, monkeypatch):
     monkeypatch.setattr(image_workflow, "build_provider", lambda _c: _provider())
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **kw: b)
     image_workflow.run_multi(image_paths=env.photos[:2], course="g10", session_num=3, dry_run=True,
-                       config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append)
+                       config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), progress=seen.append, resolved_by="test-actor")
     assert seen[-1] == "saving"
 
 
