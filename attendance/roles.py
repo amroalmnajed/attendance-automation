@@ -159,7 +159,14 @@ def _get_db_course_permissions(uid: Optional[int], course_id: Optional[int]) -> 
 
     session = get_session()
     try:
-        user = session.query(User).filter(User.telegram_id == uid, User.is_active == True).first()
+        try:
+            uid_int = int(str(uid).strip())
+            user_filter = User.telegram_id == uid_int
+        except (TypeError, ValueError):
+            # Trusted WebApp identity integrations may resolve to the active
+            # username stored for the same principal.
+            user_filter = User.username == str(uid).strip()
+        user = session.query(User).filter(user_filter, User.is_active == True).first()
         if not user:
             return None
 
