@@ -96,8 +96,9 @@ def audit_write(
     old_value: str | None,
     new_value: str,
     dry_run: bool,
+    user: str | None = None,
 ) -> None:
-    """Append one cell-write event to the append-only audit log."""
+    """Append one cell-write event with the verified actor to the audit log."""
     record = {
         "ts": datetime.now(CAIRO).isoformat(),
         "upload_id": upload_id,
@@ -108,6 +109,7 @@ def audit_write(
         "old_value": old_value,
         "new_value": new_value,
         "dry_run": dry_run,
+        "user": user,
     }
     with _AUDIT_PATH.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
