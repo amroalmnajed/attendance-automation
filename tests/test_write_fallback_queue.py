@@ -26,6 +26,44 @@ def _cell(*args, **kwargs):
     return cell
 
 
+def test_write_audit_contains_verified_actor(tmp_path, monkeypatch):
+    events = []
+    db_events = []
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(writer, "audit_write", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(writer, "log_write_attendance", lambda **kwargs: db_events.append(kwargs))
+
+    class _WS:
+        def col_values(self, index):
+            if index == 1:
+                return ["", "Alice"]
+            return ["", ""]
+
+        def batch_update(self, updates, value_input_option=None):
+            pass
+
+    class _Session:
+        course = "g9"
+        sheet_id = "sheet"
+        tab = "Tab"
+        name_col = "A"
+        session_num = 1
+        session_type = None
+        session_col = "B"
+        type_col = None
+        def get_worksheet(self):
+            return _WS()
+
+    result = batch_write(
+        _Session(), [_cell("Alice", 2, "B", None, "Present")],
+        upload_id="u_audit_actor", dry_run=False, resolved_by="trusted:alice",
+        cfg={"attendance": {"write": {"retry": {}}}}, store_dir=str(tmp_path / "rq"),
+    )
+    assert len(result.written) == 1
+    assert events[0]["user"] == "trusted:alice"
+    assert db_events[0]["user"] == "trusted:alice"
+
+
 def test_real_write_refuses_missing_actor_before_touching_sheets(tmp_path):
     class _Session:
         course = "g9"
