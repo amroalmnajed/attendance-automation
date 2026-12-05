@@ -221,7 +221,7 @@ def test_uses_the_sheets_own_spelling_of_absent(absent_cfg, tmp_path, audit):
     _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
     absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
-                               session_info=fake_session(ws, allowed=["Present", "ABSENT"]))
+                               session_info=fake_session(ws, allowed=["Present", "ABSENT"]), resolved_by="test-actor")
     assert ws.updates[0]["values"] == [["ABSENT"]]
 
 
