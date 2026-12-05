@@ -1,7 +1,7 @@
 """T4 - cached Sheets client + 60 s resolved-session cache."""
 import pytest
 
-from attendance import session_resolver as sr
+from attendance import session_resolver as sr, writer
 from attendance.writer import WriteCell, batch_write
 
 CFG = {"attendance": {
@@ -110,13 +110,14 @@ def test_invalidate_forces_a_reread_but_keeps_client(env):
     assert env.auth_calls == 2
 
 
-def test_real_write_invalidates_but_dry_run_does_not(env):
+def test_real_write_invalidates_but_dry_run_does_not(env, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     s = sr.resolve("c", 1, None, CFG)
     cell = WriteCell(roster_name="Ann", sheet_row=2, col="B", new_value="Present", old_value="")
     batch_write(s, [cell], upload_id="u1", dry_run=True, retry_cfg={})
     sr.resolve("c", 1, None, CFG)
     assert env.ws.reads == 1                                   # dry run: cache kept
-    batch_write(s, [cell], upload_id="u2", dry_run=False, retry_cfg={"max_attempts": 1})
+    batch_write(s, [cell], upload_id="u2", dry_run=False, retry_cfg={"max_attempts": 1}, resolved_by="test-actor")
     assert env.ws.updates                                      # the write really happened
     sr.resolve("c", 1, None, CFG)
     assert env.ws.reads == 2                                   # real write: cache dropped
