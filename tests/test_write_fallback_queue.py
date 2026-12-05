@@ -221,6 +221,43 @@ def test_normal_write_refuses_toctou_conflict(tmp_path):
     assert conflicts[0]["cells"][0]["roster_name"] == "Alice"
 
 
+def test_reordered_roster_row_refuses_write(tmp_path):
+    """A row that now contains a different student is a conflict, even if row number exists."""
+    sent = []
+
+    class _WS:
+        def col_values(self, index):
+            if index == 1:
+                return [""] * 4 + ["Different Student"]
+            return [""] * 5
+
+        def batch_update(self, updates, value_input_option=None):
+            sent.extend(updates)
+
+    class _Session:
+        course, sheet_id, tab = "g9", "sheet", "Tab"
+        name_col = "A"
+        session_num = 10
+        session_type = None
+        session_col = "B"
+        type_col = None
+
+        def get_worksheet(self):
+            return _WS()
+
+    result = batch_write(
+        _Session(), [_cell("Alice", 5, "B", None, "Present")],
+        upload_id="u_reordered", dry_run=False,
+        retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
+    )
+    assert result.written == []
+    assert sent == []
+    rq = ReviewQueue(store_dir=str(tmp_path / "rq"))
+    conflicts = rq.list_conflicts()
+    assert len(conflicts) == 1
+    assert conflicts[0]["cells"][0]["roster_name"] == "Alice"
+
+
 def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path):
     sent = []
 
@@ -269,8 +306,6 @@ def test_retry_refuses_changed_cell_and_claim_prevents_double_worker(tmp_path, m
         def batch_update(self, *_args, **_kwargs):
             pytest.fail("conflicted retry must not write")
 
-    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
-    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
@@ -353,6 +388,7 @@ def test_retry_mixed_batch_writes_safe_and_retains_conflicts(tmp_path, monkeypat
         def batch_update(self, updates, value_input_option=None):
             sent.extend(updates)
 
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
 
@@ -387,6 +423,7 @@ def test_concurrent_retry_workers_cannot_process_same_item(tmp_path, monkeypatch
         def batch_update(self, updates, value_input_option=None):
             pass
 
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
 
