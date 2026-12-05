@@ -446,9 +446,10 @@ def retry_pending_writes(store_dir: str = "review_queue", cfg: Optional[dict] = 
     if not pending:
         return 0
 
-    retry_kw = {}
-    if isinstance(cfg, dict):
-        retry_kw = cfg.get("attendance", {}).get("write", {}).get("retry", {}) or {}
+    if cfg is None:
+        from attendance.config_runtime import _load_cfg
+        cfg = _load_cfg()
+    retry_kw = (cfg.get("attendance", {}).get("write", {}).get("retry", {}) or {}) if isinstance(cfg, dict) else {}
 
     gc = _get_client(retry_kw)
     succeeded = 0
@@ -464,10 +465,22 @@ def retry_pending_writes(store_dir: str = "review_queue", cfg: Optional[dict] = 
                 col=c.get("col", ""),
                 old_value=c.get("old_value"),
                 new_value=c.get("new_value", ""),
+                name_col=c.get("name_col"),
+                session_num=c.get("session_num"),
+                session_type=c.get("session_type"),
+                session_col=c.get("session_col"),
+                type_col=c.get("type_col"),
+                resolved_by=c.get("resolved_by"),
             )
             for c in item.get("cells", [])
         ]
         try:
+            actors = {cell.resolved_by for cell in cells if cell.resolved_by}
+            if len(actors) != 1 or any(not cell.resolved_by for cell in cells):
+                raise PermissionError("Pending write has no single authenticated actor; refusing automatic retry")
+            actor = next(iter(actors))
+            if not has_permission(actor, "edit_attendance", cfg, course=item["course"]):
+                raise PermissionError(f"Pending write actor {actor!r} is no longer authorized for course {item['course']!r}")
             ws = _open_worksheet(gc, sheet_id, tab, retry_kw)
             safe_cells, already_applied, conflicts = reconcile_cells(ws, cells)
             if conflicts:
@@ -515,7 +528,15 @@ def retry_pending_writes(store_dir: str = "review_queue", cfg: Optional[dict] = 
                         sheet_id=sheet_id,
                         tab=tab,
                         operation_type="write_attendance",
-                        payload={"cells": [c.__dict__ for c in cells]},
+                        payload={
+                            "cells": [c.__dict__ for c in cells],
+                            "session_num": cells[0].session_num if cells else None,
+                            "session_type": cells[0].session_type if cells else None,
+                            "session_col": cells[0].session_col if cells else None,
+                            "type_col": cells[0].type_col if cells else None,
+                            "name_col": cells[0].name_col if cells else None,
+                            "resolved_by": cells[0].resolved_by if cells else None,
+                        },
                         error_message=str(exc),
                         error_type=type(exc).__name__,
                     )
