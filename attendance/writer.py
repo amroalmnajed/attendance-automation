@@ -89,12 +89,21 @@ def reconcile_cells(ws, cells: list[WriteCell]) -> tuple[list[WriteCell], list[W
             for index, value in enumerate(name_values)
             if expected_name and normalize_for_matching(str(value or "")) == expected_name
         ]
-        if (
-            not name_col
-            or not expected_name
-            or live_normalized != expected_name
-            or matching_rows != [cell.sheet_row]
-        ):
+        identity_conflict = None
+        if not name_col:
+            identity_conflict = "missing_name_column"
+        elif not expected_name:
+            identity_conflict = "missing_expected_name"
+        elif live_normalized != expected_name:
+            identity_conflict = "row_name_mismatch"
+        elif matching_rows != [cell.sheet_row]:
+            identity_conflict = "duplicate_or_moved_normalized_name"
+        if identity_conflict:
+            # Keep diagnostics useful without putting student names in logs.
+            log.warning(
+                "write_roster_identity_conflict",
+                extra={"row": cell.sheet_row, "reason": identity_conflict},
+            )
             conflicts.append(cell)
             continue
 
