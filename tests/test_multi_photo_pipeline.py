@@ -45,6 +45,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **_k: b)
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(row_processor, "has_permission", lambda *args, **kwargs: True)
 
     photos = []
     for n, content in enumerate([b"photo-one", b"photo-two", b"photo-three"], start=1):
