@@ -55,7 +55,7 @@ def resolve_item(
     attendance_value: Optional[str] = None,
     roster_name: Optional[str] = None,
     corrected_raw_name: Optional[str] = None,
-    resolved_by: str = "unknown",
+    resolved_by: Optional[str] = None,
     user_id: Optional[Any] = None,
 ) -> ResolveResult:
     """Resolve a review queue item: write to sheet, learn alias, mark resolved.
@@ -82,6 +82,9 @@ def resolve_item(
     if cfg is None:
         from attendance.config_runtime import _load_cfg
         cfg = _load_cfg()
+
+    if resolved_by is None and user_id is not None:
+        resolved_by = str(user_id)
 
     # Check permission unless in dry-run mode or no user_id provided
     if not dry_run and user_id is not None:
@@ -285,6 +288,7 @@ def undo_resolution(
     queue: ReviewQueue,
     writer: Any = None,
     cfg: Optional[dict] = None,
+    resolved_by: Optional[str] = None,
 ) -> UndoResult:
     """Undo a previous resolution: clear the written cell and re-enqueue the item."""
     if cfg is None:
@@ -351,6 +355,7 @@ def undo_resolution(
                 upload_id=f"undo_{upload_id}",
                 dry_run=False,
                 retry_cfg=retry_cfg,
+                resolved_by=resolved_by,
             )
             cleared = True
         except Exception as exc:
