@@ -37,6 +37,24 @@ def test_database_lookup_failure_does_not_fall_back_to_config_grant(monkeypatch)
     assert roles.has_permission("alice", "edit_attendance", cfg, course="g10") is False
 
 
+def test_database_role_lookup_error_does_not_grant_default_role(monkeypatch):
+    def fail(_uid):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(roles, "_get_db_role", fail)
+    cfg = {
+        "attendance": {
+            "rbac": {
+                "default_role": roles.ADMIN,
+                "local_users": {"known-operator": roles.EDITOR},
+            }
+        }
+    }
+    assert roles.role_of("unknown-operator", cfg) is None
+    # An exact, explicitly mapped local principal remains a supported fallback.
+    assert roles.role_of("known-operator", cfg) == roles.EDITOR
+
+
 def test_local_cli_username_requires_explicit_rbac_mapping():
     cfg = {
         "attendance": {
