@@ -80,11 +80,11 @@ def check_permission(permission: str, course: str | None = None) -> bool:
     return has_permission(actor, permission, _load_config(), course=course)
 
 
-def require_write_access(*, dry_run: bool = False) -> bool:
+def require_write_access(*, dry_run: bool = False, course: str | None = None) -> bool:
     """Allow previews; deny real WebApp writes until a trusted actor is present."""
     if dry_run:
         return True
     if not st.session_state.get("authenticated"):
         st.error("Sign in before processing attendance.")
         return False
-    return check_permission("edit_attendance")
+    return check_permission("edit_attendance", course=course)
