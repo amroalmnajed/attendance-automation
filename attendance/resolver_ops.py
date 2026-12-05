@@ -368,6 +368,8 @@ def undo_resolution(
         row_index=item.get("paper_row_index", 0),
         bounding_box=item.get("bounding_box"),
         photo_index=item.get("photo_index"),
+        matched_roster_name=item.get("matched_roster_name"),
+        match_confidence=item.get("match_confidence"),
     )
     top3 = [
         Candidate(
