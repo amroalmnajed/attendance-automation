@@ -9,6 +9,27 @@ import pytest
 from webapp.pages.review import _load_config
 
 
+@pytest.mark.parametrize("selected_mark", ["Present", "Absent", "Late"])
+def test_resolution_decision_preserves_search_roster_attendance_choice(selected_mark):
+    from webapp.pages.review import _build_resolution_decision
+
+    assert _build_resolution_decision(17, selected_mark) == {
+        "chosen_row": 17,
+        "attendance_value": selected_mark,
+    }
+
+
+def test_bulk_review_values_are_intersection_of_configured_values():
+    from webapp.pages.review import _bulk_attendance_options
+
+    cfg = {"attendance": {"courses": {
+        "g10": {"allowed_values": ["Present", "Late", "Absent", "Not complete"]},
+        "g9": {"allowed_values": ["Present", "Late", "Absent"]},
+    }}}
+    items = [{"course": "g10"}, {"course": "g9"}]
+    assert _bulk_attendance_options(items, cfg) == ["Present", "Late", "Absent"]
+
+
 def test_load_config_returns_dict():
     """Test that _load_config returns a dict."""
     cfg = _load_config()
