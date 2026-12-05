@@ -209,6 +209,10 @@ def resolve_item(
     if dry_run:
         return ResolveResult(success=True, written=False, alias_learned=False)
 
+    # One stable source key links every learned effect to the reviewed item.
+    actual_item_id = item["item_id"]
+    decision_id = f"{upload_id}:{actual_item_id}"
+
     # 4. Learn alias and record variant
     if chosen_row > 0:
         match_cfg = cfg.get("attendance", {}).get("match", {})
@@ -222,11 +226,13 @@ def resolve_item(
             if learn_fn:
                 # Use corrected raw name if provided, otherwise original
                 learn_raw = corrected_raw_name or item["raw_name"]
-                learn_fn(item["course"], learn_raw, roster_name)
+                learn_fn(item["course"], learn_raw, roster_name, decision_id=decision_id)
                 alias_learned = True
 
         raw_for_learning = corrected_raw_name or item["raw_name"]
-        variants.record_resolution(cfg, item["course"], raw_for_learning, roster_name)
+        variants.record_resolution(
+            cfg, item["course"], raw_for_learning, roster_name, decision_id=decision_id
+        )
 
         # Record OCR correction if the roster name differs from raw OCR name
         raw_name = corrected_raw_name or item.get("raw_name", "")
@@ -234,10 +240,9 @@ def resolve_item(
             from attendance.ocr_corrections import get_correction_engine
             correction_engine = get_correction_engine()
             if correction_engine:
-                correction_engine.record_correction(raw_name, roster_name)
+                correction_engine.record_correction(raw_name, roster_name, decision_id=decision_id)
 
     # 5. Mark resolved in queue
-    actual_item_id = item["item_id"]
     queue.resolve(
         upload_id,
         actual_item_id,
@@ -356,6 +361,29 @@ def undo_resolution(
                 re_enqueued=False,
                 error=str(exc),
             )
+
+    # Reverse only learning contributions tied to this exact resolution. Legacy
+    # learned records without provenance remain intact rather than being guessed.
+    decision_id = f"{upload_id}:{item.get('item_id', item_id)}"
+    try:
+        from attendance.aliases import store_from_cfg
+        store_from_cfg(cfg).revoke_decision(decision_id)
+    except Exception as exc:
+        log.warning("undo_alias_learning_reversal_failed", extra={"item_id": item_id, "error_type": type(exc).__name__})
+    try:
+        variant_cfg = variants.settings(cfg)
+        variants.VariantSuggestions(variant_cfg["file"]).revoke_decision(
+            decision_id, variants_file=variant_cfg["variants_file"]
+        )
+    except Exception as exc:
+        log.warning("undo_variant_learning_reversal_failed", extra={"item_id": item_id, "error_type": type(exc).__name__})
+    try:
+        from attendance.ocr_corrections import get_correction_engine
+        correction_engine = get_correction_engine()
+        if correction_engine:
+            correction_engine.revoke_decision(decision_id)
+    except Exception as exc:
+        log.warning("undo_ocr_correction_reversal_failed", extra={"item_id": item_id, "error_type": type(exc).__name__})
 
     # Re-enqueue the item in queue
     from attendance.ocr import OcrRow
