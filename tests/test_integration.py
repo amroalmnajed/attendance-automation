@@ -463,6 +463,8 @@ class TestEndToEndPipeline:
             mock_session = SimpleNamespace(
                 session_col="C",
                 type_col="D",
+                allowed_attendance=["Present", "Late", "Absent", "Not complete"],
+                name_col="A",
                 course="test_course",
                 sheet_id="test_sheet_id",
                 tab="Sheet1",
