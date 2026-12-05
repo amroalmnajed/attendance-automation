@@ -98,6 +98,8 @@ def test_mark_write_success(tmp_path):
 
 def test_batch_write_failure_enqueues_to_sqlite(tmp_path, monkeypatch):
     store_dir = str(tmp_path / "rq")
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+
 
     class _FailingWS:
         def col_values(self, index):
@@ -129,6 +131,7 @@ def test_batch_write_failure_enqueues_to_sqlite(tmp_path, monkeypatch):
             cells,
             upload_id="u_fail",
             dry_run=False,
+            resolved_by="test-actor",
             retry_cfg={"max_attempts": 1, "base_s": 0},
             store_dir=store_dir,
         )
@@ -181,7 +184,8 @@ def test_retry_pending_writes_recovers(tmp_path, monkeypatch):
     assert len(rq.list_pending_writes()) == 0
 
 
-def test_normal_write_refuses_toctou_conflict(tmp_path):
+def test_normal_write_refuses_toctou_conflict(tmp_path, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     """A value changed after the workflow read it is never overwritten and is queued for review."""
     sent = []
 
@@ -207,7 +211,7 @@ def test_normal_write_refuses_toctou_conflict(tmp_path):
 
     result = batch_write(
         _Session(), [_cell("Alice", 5, "B", None, "Present")],
-        upload_id="u_conflict", dry_run=False, retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
+        upload_id="u_conflict", dry_run=False, resolved_by="test-actor", retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert result.written == []
     assert sent == []
@@ -221,7 +225,8 @@ def test_normal_write_refuses_toctou_conflict(tmp_path):
     assert conflicts[0]["cells"][0]["roster_name"] == "Alice"
 
 
-def test_reordered_roster_row_refuses_write(tmp_path):
+def test_reordered_roster_row_refuses_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     """A row that now contains a different student is a conflict, even if row number exists."""
     sent = []
 
@@ -258,7 +263,8 @@ def test_reordered_roster_row_refuses_write(tmp_path):
     assert conflicts[0]["cells"][0]["roster_name"] == "Alice"
 
 
-def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path):
+def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     sent = []
 
     class _WS:
@@ -283,7 +289,7 @@ def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path):
 
     result = batch_write(
         _Session(), [_cell("Alice", 5, "B", None, "Present")],
-        upload_id="u_done", dry_run=False, retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
+        upload_id="u_done", dry_run=False, resolved_by="test-actor", retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert result.written == []
     assert len(result.skipped) == 1
@@ -315,7 +321,8 @@ def test_retry_refuses_changed_cell_and_claim_prevents_double_worker(tmp_path, m
     assert rq.list_pending_writes() == []
 
 
-def test_mixed_batch_writes_safe_cells_and_retains_conflicts(tmp_path):
+def test_mixed_batch_writes_safe_cells_and_retains_conflicts(tmp_path, monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     """A batch with safe, already-applied, and conflicting cells writes only safe cells and queues conflicts."""
     sent = []
 
@@ -348,7 +355,7 @@ def test_mixed_batch_writes_safe_cells_and_retains_conflicts(tmp_path):
 
     result = batch_write(
         _Session(), cells,
-        upload_id="u_mixed", dry_run=False, retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
+        upload_id="u_mixed", dry_run=False, resolved_by="test-actor", retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert len(result.written) == 1
     assert result.written[0].roster_name == "Bob"
