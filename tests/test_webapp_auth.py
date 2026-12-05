@@ -7,8 +7,6 @@ import pytest
 @pytest.fixture
 def webapp_user(monkeypatch):
     """Set a webapp user name in session state and silence st.error."""
-    import types
-
     import streamlit as st
 
     fake_state = {"authenticated": True, "user_name": "alice"}
