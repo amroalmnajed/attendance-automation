@@ -756,6 +756,90 @@ def batch_write_two_phase(
     return WriteResult(written=safe_cells, skipped=already_applied, dry_run=False)
 
 
+def _retry_dead_letter_item(item: dict, cfg: dict) -> bool:
+    """Retry only when durable metadata reconstructs the exact original session."""
+    from attendance.session_resolver import resolve
+
+    payload = item.get("payload") or {}
+    required = ("session_num", "session_col", "name_col", "resolved_by")
+    missing = [field for field in required if payload.get(field) in (None, "")]
+    if missing:
+        raise ValueError(f"DLQ retry metadata missing: {', '.join(missing)}")
+    session_num = payload["session_num"]
+    if isinstance(session_num, bool) or not isinstance(session_num, int) or session_num <= 0:
+        raise ValueError("DLQ retry metadata has an invalid cumulative session number")
+    course_key = item.get("course")
+    if not course_key:
+        raise ValueError("DLQ item has no course key")
+
+    session = resolve(
+        course_key=course_key,
+        session_num=session_num,
+        session_type=payload.get("session_type"),
+        cfg=cfg,
+    )
+    if session.sheet_id != item.get("sheet_id") or session.tab != item.get("tab"):
+        raise ValueError("Resolved DLQ destination does not match stored sheet_id/tab")
+
+    expected_metadata = {
+        "session_col": session.session_col,
+        "type_col": session.type_col,
+        "name_col": session.name_col,
+        "session_num": session.session_num,
+        "session_type": session.session_type,
+    }
+    for field, actual in expected_metadata.items():
+        if payload.get(field) != actual:
+            raise ValueError(f"Resolved DLQ {field} does not match stored metadata")
+
+    cells_data = payload.get("cells")
+    if not isinstance(cells_data, list) or not cells_data:
+        raise ValueError("DLQ payload has no write cells")
+    cells = [
+        WriteCell(
+            roster_name=str(cell.get("roster_name", "")),
+            sheet_row=int(cell.get("sheet_row", 0)),
+            col=str(cell.get("col", "")),
+            old_value=cell.get("old_value"),
+            new_value=str(cell.get("new_value", "")),
+            name_col=cell.get("name_col"),
+            session_num=cell.get("session_num"),
+            session_type=cell.get("session_type"),
+            session_col=cell.get("session_col"),
+            type_col=cell.get("type_col"),
+            resolved_by=cell.get("resolved_by"),
+        )
+        for cell in cells_data
+    ]
+    for cell in cells:
+        if (
+            cell.name_col != session.name_col
+            or cell.session_num != session.session_num
+            or cell.session_type != session.session_type
+            or cell.session_col != session.session_col
+            or cell.type_col != session.type_col
+            or cell.col not in {session.session_col, session.type_col}
+            or cell.resolved_by != payload["resolved_by"]
+            or not cell.roster_name.strip()
+            or cell.sheet_row <= 0
+        ):
+            raise ValueError("DLQ cell metadata is inconsistent with the resolved session")
+
+    actor = payload["resolved_by"]
+    if not has_permission(actor, "edit_attendance", cfg, course=course_key):
+        raise PermissionError(f"DLQ actor {actor!r} is not authorized for course {course_key!r}")
+    batch_write(
+        session=session,
+        cells=cells,
+        upload_id=item["upload_id"],
+        dry_run=False,
+        retry_cfg=cfg.get("attendance", {}).get("write", {}).get("retry", {"max_attempts": 1}),
+        resolved_by=actor,
+        cfg=cfg,
+    )
+    return True
+
+
 def install(app, load_cfg: Callable[[], dict], interval: int = 300) -> bool:
     """Schedule recurring background retries for pending writes and dead-letter queue."""
     jq = getattr(app, "job_queue", None)
@@ -781,50 +865,8 @@ def install(app, load_cfg: Callable[[], dict], interval: int = 300) -> bool:
 
             dlq = DeadLetterQueue()
 
-            def _retry_dead_letter_item(item: dict) -> bool:
-                """Retry a dead-letter item by re-attempting the write."""
-                try:
-                    from attendance.session_resolver import resolve
-
-                    # Reconstruct session from item
-                    course_key = item["course"]
-                    sheet_id = item["sheet_id"]
-                    tab = item["tab"]
-                    payload = item["payload"]
-                    cells_data = payload.get("cells", [])
-
-                    # Convert cell data back to WriteCell objects
-                    cells = [
-                        WriteCell(
-                            roster_name=c.get("roster_name", ""),
-                            sheet_row=int(c.get("sheet_row", 0)),
-                            col=c.get("col", ""),
-                            old_value=c.get("old_value"),
-                            new_value=c.get("new_value", ""),
-                        )
-                        for c in cells_data
-                    ]
-
-                    # Resolve session
-                    session = resolve(course_key=course_key, sheet_id=sheet_id, tab=tab)
-                    if not session:
-                        log.error("dlq_session_resolve_failed", extra={"item_id": item["item_id"]})
-                        return False
-
-                    # Re-execute write (single-phase, bypassing dead-letter escalation)
-                    from attendance.writer import batch_write
-                    batch_write(
-                        session=session,
-                        cells=cells,
-                        upload_id=item["upload_id"],
-                        dry_run=False,
-                        retry_cfg={"max_attempts": 1},  # Single attempt in DLQ retry
-                    )
-                    return True
-                except Exception as exc:
-                    log.error("dlq_retry_handler_failed", extra={"item_id": item["item_id"], "error": str(exc)})
-                    return False
-
+            cfg = load_cfg()
+            retry_handler = lambda item: _retry_dead_letter_item(item, cfg)
             await asyncio.get_running_loop().run_in_executor(None, dlq.process_pending_retries, _retry_dead_letter_item)
         except Exception as exc:
             log.error("dead_letter_job_failed", extra={"error": type(exc).__name__})
