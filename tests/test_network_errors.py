@@ -30,6 +30,11 @@ class _GenaiError(Exception):
 def _no_sleep(monkeypatch):
     monkeypatch.setattr(_net.time, "sleep", lambda s: None)
 
+@pytest.fixture(autouse=True)
+def _trusted_test_writer(monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+
+
 
 # ─── _net ─────────────────────────────────────────────────────────────────────
 
@@ -119,14 +124,14 @@ def _cells():
 def test_batch_write_retries_timeout_and_quota(monkeypatch):
     monkeypatch.setattr(writer, "audit_write", lambda **kw: None)
     ws = _WS([TimeoutError("read timed out"), _api_error(429)])
-    res = batch_write(_Session(ws), _cells(), upload_id="u1", dry_run=False)
+    res = batch_write(_Session(ws), _cells(), upload_id="u1", dry_run=False, resolved_by="test-actor")
     assert ws.calls == 3 and len(res.written) == 1
 
 
 def test_batch_write_retries_worksheet_open(monkeypatch):
     monkeypatch.setattr(writer, "audit_write", lambda **kw: None)
     ws = _WS([])
-    res = batch_write(_Session(ws, [ConnectionError("dns")]), _cells(), upload_id="u1", dry_run=False)
+    res = batch_write(_Session(ws, [ConnectionError("dns")]), _cells(), upload_id="u1", dry_run=False, resolved_by="test-actor")
     assert ws.calls == 1 and len(res.written) == 1
 
 
@@ -136,7 +141,7 @@ def test_batch_write_exhausted_raises_and_skips_audit(monkeypatch):
     ws = _WS([_api_error(503)] * 10)
     with pytest.raises(Exception):
         batch_write(_Session(ws), _cells(), upload_id="u1", dry_run=False,
-                    retry_cfg={"max_attempts": 3})
+                    retry_cfg={"max_attempts": 3}, resolved_by="test-actor")
     assert ws.calls == 3 and audited == []
 
 
@@ -144,7 +149,7 @@ def test_batch_write_permanent_error_not_retried(monkeypatch):
     monkeypatch.setattr(writer, "audit_write", lambda **kw: None)
     ws = _WS([_api_error(403)])
     with pytest.raises(Exception):
-        batch_write(_Session(ws), _cells(), upload_id="u1", dry_run=False)
+        batch_write(_Session(ws), _cells(), upload_id="u1", dry_run=False, resolved_by="test-actor")
     assert ws.calls == 1
 
 
