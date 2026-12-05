@@ -60,6 +60,27 @@ def test_approve_refuses_conflicts_and_knows_duplicates(tmp_path):
     assert "learned_variants" not in Path(vf).read_text(encoding="utf-8")
 
 
+def test_undo_revokes_pending_and_approved_variant_learning(tmp_path):
+    suggestions_path = str(tmp_path / "suggestions.json")
+    variants_path = _vfile(tmp_path)
+    sug = variants.VariantSuggestions(suggestions_path)
+    decision_id = "upload-variant:item-1"
+    assert sug.record("g10", "Zeinab Salah", "Zainab Salah", decision_id=decision_id) == 1
+    assert len(sug.pending()) == 1
+    assert sug.revoke_decision(decision_id, variants_file=variants_path) == 1
+    assert sug.pending() == []
+
+    second_id = "upload-variant:item-2"
+    sug.record("g10", "Zeinab Salah", "Zainab Salah", decision_id=second_id)
+    assert variants.approve("zeinab", "zainab", variants_path) == "added"
+    assert sug.set_status("zeinab", "zainab", "approved") is True
+    assert normalizer.normalize_for_matching("Zeinab Salah") == normalizer.normalize_for_matching("Zainab Salah")
+    assert sug.revoke_decision(second_id, variants_file=variants_path) == 2
+    assert normalizer.normalize_for_matching("Zeinab Salah") != normalizer.normalize_for_matching("Zainab Salah")
+    items = json.loads(Path(suggestions_path).read_text(encoding="utf-8"))["items"]
+    assert items[0]["status"] == "suspended" and items[0]["count"] == 0
+
+
 def test_approved_variant_takes_effect_and_crlf_files_stay_crlf(tmp_path, monkeypatch):
     vf = _vfile(tmp_path, newline="\r\n")
     variants.approve("zeinab", "zainab", vf)
