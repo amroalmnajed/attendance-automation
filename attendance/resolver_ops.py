@@ -56,7 +56,7 @@ def resolve_item(
     roster_name: Optional[str] = None,
     corrected_raw_name: Optional[str] = None,
     resolved_by: str = "unknown",
-    user_id: Optional[int] = None,
+    user_id: Optional[Any] = None,
 ) -> ResolveResult:
     """Resolve a review queue item: write to sheet, learn alias, mark resolved.
 
