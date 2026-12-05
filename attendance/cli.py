@@ -48,6 +48,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import sys
 from datetime import datetime
@@ -70,6 +71,17 @@ if sys.stdout.encoding != "utf-8":
 import yaml
 
 from core.notifier import send
+
+
+def _cli_actor() -> str:
+    """Return the local OS principal; RBAC must explicitly authorize this account."""
+    try:
+        actor = getpass.getuser().strip()
+    except Exception as exc:
+        raise RuntimeError("Could not establish the local CLI user identity") from exc
+    if not actor:
+        raise RuntimeError("Could not establish the local CLI user identity")
+    return actor
 
 
 def _load_cfg(path: str = "config/attendance.yaml") -> dict:
@@ -114,6 +126,7 @@ def cmd_process(args: argparse.Namespace) -> None:
             force=args.force,
             config_path=args.config,
             review_store_dir=cfg["attendance"]["review"].get("local_dir", "review_queue"),
+            resolved_by=_cli_actor(),
         )
     except Exception as exc:
         log.error("workflow_error", extra={"error": str(exc)})
@@ -368,6 +381,7 @@ def cmd_zoom_attend(args: argparse.Namespace) -> None:
             dry_run=dry_run,
             config_path=args.config,
             review_store_dir=review_dir,
+            resolved_by=_cli_actor(),
         )
     except Exception as exc:
         log.error("workflow_error", extra={"error": str(exc)})
@@ -490,6 +504,7 @@ def cmd_attend(args: argparse.Namespace) -> None:
                 force=force,
                 config_path=args.config,
                 review_store_dir=review_dir,
+                resolved_by=_cli_actor(),
             )
         except Exception as exc:
             log.error("workflow_error", extra={"error": str(exc)})
@@ -531,6 +546,7 @@ def cmd_attend(args: argparse.Namespace) -> None:
                 force=force,
                 config_path=args.config,
                 review_store_dir=review_dir,
+                resolved_by=_cli_actor(),
             )
         except Exception as exc:
             log.error("workflow_error", extra={"error": str(exc)})
@@ -671,6 +687,7 @@ def cmd_process_text(args: argparse.Namespace) -> None:
                 force=args.force,
                 config_path=args.config,
                 review_store_dir=cfg["attendance"]["review"].get("local_dir", "review_queue"),
+                resolved_by=_cli_actor(),
             )
         except Exception as exc:
             log.error("workflow_error", extra={"error": str(exc)})
@@ -739,6 +756,7 @@ def cmd_process_text(args: argparse.Namespace) -> None:
             force=args.force,
             config_path=args.config,
             review_store_dir=cfg["attendance"]["review"].get("local_dir", "review_queue"),
+            resolved_by=_cli_actor(),
         )
     except Exception as exc:
         log.error("workflow_error", extra={"error": str(exc)})
@@ -788,7 +806,7 @@ def cmd_review_resolve(args: argparse.Namespace) -> None:
         dry_run=args.dry_run,
         attendance_value=args.value,
         roster_name=args.roster_name,
-        resolved_by="cli",
+        resolved_by=_cli_actor(),
     )
 
     if not result.success:
@@ -1174,6 +1192,7 @@ def cmd_revert(args: argparse.Namespace) -> None:
         upload_id=f"rev-{args.upload_id}"[:16],
         dry_run=args.dry_run,
         retry_cfg=cfg["attendance"]["write"].get("retry", {}),
+        resolved_by=_cli_actor(),
     )
 
     print(f"Reverted {len(write_result.written)} cells.")
