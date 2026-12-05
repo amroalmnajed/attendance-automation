@@ -536,7 +536,12 @@ class ReviewQueue:
             "raw_mark": raw_mark,
             "session_type": session_type,
             "ocr_confidence": ocr_row.confidence,
-            "match_confidence": getattr(ocr_row, "match_confidence", None),
+            "match_confidence": (
+                min(max(float(value), 0.0), 1.0)
+                if isinstance((value := getattr(ocr_row, "match_confidence", None)), (int, float))
+                and not isinstance(value, bool)
+                else None
+            ),
             "reason_code": reason_val,
             "top3": [
                 {
