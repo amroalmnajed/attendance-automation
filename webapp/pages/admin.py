@@ -117,6 +117,10 @@ def _render_revert() -> None:
             return
 
         course = matching_record.course
+        from webapp.auth import get_authenticated_actor, require_write_access
+        if not require_write_access(dry_run=dry_run, course=course):
+            return
+        actor = get_authenticated_actor()
         cells_to_write = [
             WriteCell(
                 roster_name=f"Row {p.sheet_row}",
@@ -148,6 +152,7 @@ def _render_revert() -> None:
                     upload_id=f"rev_{target_upload_id[:8]}",
                     dry_run=dry_run,
                     retry_cfg=retry_cfg,
+                    resolved_by=actor,
                 )
 
                 if dry_run:
@@ -198,8 +203,12 @@ def _render_absent_offer() -> None:
             st.info("ℹ️ This upload was run in dry-run mode. Marking absent will also preview only.")
 
         if st.button("Mark Missing Absent", type="primary"):
-            with st.spinner("Writing absent marks…"):
-                res = mark_missing_absent(sel_upload_id, cfg=cfg, review_dir=review_dir)
+            from webapp.auth import get_authenticated_actor, require_write_access
+            if not require_write_access(dry_run=bool(rec.get("dry_run")), course=rec.get("course")):
+                return
+            actor = get_authenticated_actor()
+            with st.spinner("Writing absent marks…")
+                res = mark_missing_absent(sel_upload_id, cfg=cfg, review_dir=review_dir, resolved_by=actor)
                 if res.ok:
                     tag = "🧪 [DRY-RUN] " if res.dry_run else "✅ "
                     st.success(f"{tag}Marked {res.marked} student(s) absent.")
