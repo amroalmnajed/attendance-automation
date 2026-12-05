@@ -53,6 +53,7 @@ class OcrRow:
                                                 # None when roster-aware mode is off/unavailable.
     source_image: Optional[str] = None          # Which photo this row came from (multi-photo uploads).
     photo_index: Optional[int] = None           # 1-based photo number within the upload.
+    match_confidence: Optional[float] = None    # Independent confidence for suggested student identity
     conflict_marks: Optional[list[str]] = None  # Set when the same name had different marks on 2+ photos.
 
 
@@ -241,16 +242,12 @@ def _parse_gemini_response(raw: str) -> list[OcrRow]:
         matched_roster_name = item.get("matched_roster_name")
         if matched_roster_name is not None:
             matched_roster_name = str(matched_roster_name).strip() or None
-        if matched_roster_name is not None:
-            # match_confidence (how sure it is of the student) overrides the plain
-            # OCR confidence (how sure it is of the handwriting) once a roster match
-            # is offered — that's the number the matcher actually cares about.
-            match_conf = item.get("match_confidence")
-            if match_conf is not None:
-                try:
-                    conf = min(max(float(match_conf), 0.0), 1.0)
-                except (TypeError, ValueError):
-                    pass
+        match_confidence = item.get("match_confidence")
+        if match_confidence is not None:
+            try:
+                match_confidence = min(max(float(match_confidence), 0.0), 1.0)
+            except (TypeError, ValueError):
+                match_confidence = None
 
         rows.append(OcrRow(
             raw_name=raw_name,
@@ -259,6 +256,7 @@ def _parse_gemini_response(raw: str) -> list[OcrRow]:
             row_index=row_idx,
             bounding_box=bounding_box,
             matched_roster_name=matched_roster_name,
+            match_confidence=match_confidence,
         ))
 
     log.info("ocr_parse_done", extra={"rows_parsed": len(rows)})
