@@ -234,6 +234,12 @@ def _merge_passes(pass1: list[OcrRow], pass2: list[OcrRow]) -> list[OcrRow]:
                 row_index=row.row_index,
                 bounding_box=row.bounding_box or p2.bounding_box,
                 matched_roster_name=matched,
+                match_confidence=(
+                    sum(v for v in (row.match_confidence, p2.match_confidence) if v is not None)
+                    / len([v for v in (row.match_confidence, p2.match_confidence) if v is not None])
+                    if matched and any(v is not None for v in (row.match_confidence, p2.match_confidence))
+                    else None
+                ),
             ))
         else:
             # Disagreement: downgrade confidence below min_confidence
@@ -252,6 +258,7 @@ def _merge_passes(pass1: list[OcrRow], pass2: list[OcrRow]) -> list[OcrRow]:
                 row_index=row.row_index,
                 bounding_box=row.bounding_box or p2.bounding_box,
                 matched_roster_name=None,
+                match_confidence=None,
             ))
 
     return merged
