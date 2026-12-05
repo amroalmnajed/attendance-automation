@@ -79,6 +79,10 @@ attendance:
         telegram_ids: []
       admin:
         telegram_ids: []
+    # Exact local OS usernames allowed to use the CLI for real writes.
+    # Example: local_users: {your-windows-username: admin}
+    local_users: {}
+    # Trusted identity-provider subjects only; never populate from a free-text display name.
     webapp_users:
       Amro: admin
     user_assignments: {}
