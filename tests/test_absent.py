@@ -52,6 +52,11 @@ def fake_session(ws, course="demo_course", roster=None, allowed=None):
     )
 
 
+@pytest.fixture(autouse=True)
+def _allow_test_actor(monkeypatch):
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+
+
 @pytest.fixture
 def audit(monkeypatch):
     records = []
@@ -138,7 +143,7 @@ def test_real_write_marks_only_missing_students_and_is_audited(absent_cfg, tmp_p
     _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
     res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
-                                     session_info=fake_session(ws))
+                                     session_info=fake_session(ws), resolved_by="test-actor")
     assert res.ok and res.marked == 2 and not res.dry_run
     assert sorted(u["range"] for u in ws.updates) == ["E5", "E6"]
     assert all(u["values"] == [["Absent"]] for u in ws.updates)
@@ -152,7 +157,7 @@ def test_overwrite_refuse_never_touches_a_filled_cell(absent_cfg, tmp_path, audi
     # Mona (row 5) got a value in the meantime (e.g. a reviewer filled it). Must stay as-is.
     ws = FakeWS(["", "Present", "Present", "Present", "Late", ""])
     res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
-                                     session_info=fake_session(ws))
+                                     session_info=fake_session(ws), resolved_by="test-actor")
     assert res.marked == 1 and res.already_filled == 1
     assert [u["range"] for u in ws.updates] == ["E6"]
     assert ws.col[4] == "Late"
@@ -161,7 +166,7 @@ def test_overwrite_refuse_never_touches_a_filled_cell(absent_cfg, tmp_path, audi
 def test_tapping_twice_does_not_write_again(absent_cfg, tmp_path, audit):
     _pending(absent_cfg, tmp_path, matched=(2, 3, 4))
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
-    kw = dict(cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(ws))
+    kw = dict(cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(ws), resolved_by="test-actor")
     absent.mark_missing_absent("up1234567890abcd", **kw)
     n_updates = len(ws.updates)
     again = absent.mark_missing_absent("up1234567890abcd", **kw)
@@ -172,7 +177,7 @@ def test_dry_run_upload_only_previews(absent_cfg, tmp_path, audit):
     _pending(absent_cfg, tmp_path, dry_run=True, matched=(2, 3, 4), candidates=(5,))
     ws = FakeWS(["", "", "", "", "", ""])       # a dry-run upload wrote nothing
     res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
-                                     session_info=fake_session(ws))
+                                     session_info=fake_session(ws), resolved_by="test-actor")
     assert res.ok and res.dry_run and res.marked == 1       # candidate row 5 still held back
     assert ws.updates == [] and audit == []
 
@@ -188,19 +193,19 @@ def test_refused_while_review_items_are_pending(absent_cfg, tmp_path, audit):
               raw_mark="P")
     ws = FakeWS(["", "Present", "Present", "Present", "", ""])
     res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq",
-                                     session_info=fake_session(ws))
+                                     session_info=fake_session(ws), resolved_by="test-actor")
     assert not res.ok and res.reason == "pending_review" and res.pending_review == 1 and ws.updates == []
 
 
 def test_expired_or_unknown_upload(absent_cfg, tmp_path):
-    res = absent.mark_missing_absent("nope", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
+    res = absent.mark_missing_absent("nope", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])), resolved_by="test-actor")
     assert not res.ok and res.reason == "expired"
 
 
 def test_turned_off_after_the_offer_was_made(absent_cfg, tmp_path):
     _pending(absent_cfg, tmp_path)
     absent_cfg["attendance"]["absent_button"]["enabled"] = False
-    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])))
+    res = absent.mark_missing_absent("up1234567890abcd", cfg=absent_cfg, review_dir=tmp_path / "rq", session_info=fake_session(FakeWS([])), resolved_by="test-actor")
     assert res.reason == "disabled"
 
 
@@ -242,7 +247,7 @@ def _e2e(monkeypatch, cfg, tmp_path, course, names, col):
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
 
     summary = text_workflow.run_text(names=names, course=course, session_num=3, dry_run=False,
-                                config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"))
+                                config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"), resolved_by="test-actor")
     return summary, ws
 
 
