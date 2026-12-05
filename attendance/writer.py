@@ -26,6 +26,7 @@ from attendance.session_resolver import (
     invalidate as invalidate_session_cache,
 )
 from attendance.utils.column_utils import col_letter_to_index
+from attendance.normalizer import normalize_for_matching
 from attendance.audit import log_write_attendance
 from core.logger import audit_write, get_logger
 
@@ -40,6 +41,12 @@ class WriteCell:
     col: str               # column letter
     old_value: Optional[str]
     new_value: str         # canonical attendance value
+    name_col: Optional[str] = None
+    session_num: Optional[int] = None
+    session_type: Optional[str] = None
+    session_col: Optional[str] = None
+    type_col: Optional[str] = None
+    resolved_by: Optional[str] = None
 
 
 @dataclass
@@ -55,12 +62,15 @@ def _normalise_cell_value(value: object) -> str:
 
 
 def reconcile_cells(ws, cells: list[WriteCell]) -> tuple[list[WriteCell], list[WriteCell], list[WriteCell]]:
-    """Re-read cells and split them into safe, already-applied and conflicting writes.
+    """Re-read student identity and target values before any write or replay.
 
-    A write is safe only when the live cell is still the value observed by the
-    caller.  This is deliberately shared by normal writes and replayed writes
-    so a delayed retry cannot overwrite a later manual correction.
+    A cell is eligible only when the live name at its row equals its expected
+    roster name under the shared Arabic/English normalizer, and that normalized
+    name occurs at exactly that one row. Missing metadata is a conflict.
     """
+    name_values_by_col: dict[str, list[object]] = {}
+    for col in {cell.name_col.strip().upper() for cell in cells if isinstance(cell.name_col, str) and cell.name_col.strip()}:
+        name_values_by_col[col] = ws.col_values(col_letter_to_index(col))
     values_by_col: dict[str, list[object]] = {}
     for col in {cell.col for cell in cells}:
         values_by_col[col] = ws.col_values(col_letter_to_index(col))
@@ -69,6 +79,25 @@ def reconcile_cells(ws, cells: list[WriteCell]) -> tuple[list[WriteCell], list[W
     already_applied: list[WriteCell] = []
     conflicts: list[WriteCell] = []
     for cell in cells:
+        name_col = cell.name_col.strip().upper() if isinstance(cell.name_col, str) else ""
+        expected_name = normalize_for_matching(cell.roster_name or "")
+        name_values = name_values_by_col.get(name_col, [])
+        live_name = name_values[cell.sheet_row - 1] if name_col and 1 <= cell.sheet_row <= len(name_values) else ""
+        live_normalized = normalize_for_matching(str(live_name or ""))
+        matching_rows = [
+            index + 1
+            for index, value in enumerate(name_values)
+            if expected_name and normalize_for_matching(str(value or "")) == expected_name
+        ]
+        if (
+            not name_col
+            or not expected_name
+            or live_normalized != expected_name
+            or matching_rows != [cell.sheet_row]
+        ):
+            conflicts.append(cell)
+            continue
+
         values = values_by_col[cell.col]
         current = values[cell.sheet_row - 1] if 1 <= cell.sheet_row <= len(values) else ""
         current_value = _normalise_cell_value(current)
@@ -81,6 +110,23 @@ def reconcile_cells(ws, cells: list[WriteCell]) -> tuple[list[WriteCell], list[W
         else:
             conflicts.append(cell)
     return safe, already_applied, conflicts
+
+
+def _attach_session_metadata(session: SheetSession, cells: list[WriteCell], resolved_by: Optional[str]) -> None:
+    """Attach resolver-derived session identity so pending retries can be verified."""
+    name_col = getattr(session, "name_col", None)
+    if not isinstance(name_col, str) or not name_col.strip():
+        raise ValueError("Resolved session has no configured name_col; refusing to write without identity verification")
+    name_col = name_col.strip().upper()
+    for cell in cells:
+        if cell.name_col and cell.name_col.strip().upper() != name_col:
+            raise ValueError("WriteCell name_col does not match resolved session metadata")
+        cell.name_col = name_col
+        cell.session_num = getattr(session, "session_num", None)
+        cell.session_type = getattr(session, "session_type", None)
+        cell.session_col = getattr(session, "session_col", None)
+        cell.type_col = getattr(session, "type_col", None)
+        cell.resolved_by = resolved_by
 
 
 # ─── Retry logic ──────────────────────────────────────────────────────────────
@@ -219,6 +265,8 @@ def batch_write(
 
     # Determine user identifier for permission check (prefer resolved_by over user_id)
     user_identifier = resolved_by or user_id
+    if not dry_run:
+        _attach_session_metadata(session, cells, str(user_identifier) if user_identifier is not None else None)
 
     # Check permission unless in dry-run mode or no user identifier provided
     if not dry_run and user_identifier is not None:
@@ -518,6 +566,8 @@ def batch_write_two_phase(
     cfg = _load_cfg()
 
     # Check permission unless in dry-run mode or no resolved_by provided
+    if not dry_run:
+        _attach_session_metadata(session, cells, resolved_by)
     if not dry_run and resolved_by is not None:
         if not has_permission(resolved_by, "edit_attendance", cfg, course=session.course):
             raise PermissionError(f"User {resolved_by} does not have edit_attendance permission for course {session.course}")
