@@ -24,7 +24,9 @@ class FakeWS:
         self.col = list(col)
         self.updates = []
 
-    def col_values(self, _idx):
+    def col_values(self, idx):
+        if idx == 1:
+            return list(getattr(self, "names", []))
         return list(self.col)
 
     def batch_update(self, updates, value_input_option=None):
@@ -37,10 +39,16 @@ class FakeWS:
 
 
 def fake_session(ws, course="demo_course", roster=None, allowed=None):
+    roster = roster or ROSTER
+    names = [""] * (max((row for _name, row in roster), default=1))
+    for name, row in roster:
+        names[row - 1] = name
+    ws.names = names
     return SimpleNamespace(
         course=course, session_num=3, session_col="E", type_col=None,
-        roster=roster or ROSTER, allowed_attendance=allowed or ALLOWED,
-        allowed_types=None, sheet_id="sheet123", tab="Tab", get_worksheet=lambda: ws,
+        roster=roster, allowed_attendance=allowed or ALLOWED,
+        allowed_types=None, sheet_id="sheet123", tab="Tab", name_col="A",
+        get_worksheet=lambda: ws,
     )
 
 

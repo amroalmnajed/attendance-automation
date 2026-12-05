@@ -535,7 +535,12 @@ class ReviewQueue:
             "raw_name": ocr_row.raw_name,
             "raw_mark": raw_mark,
             "session_type": session_type,
-            "ocr_confidence": ocr_row.confidence,
+            "ocr_confidence": (
+                min(max(float(value), 0.0), 1.0)
+                if isinstance((value := getattr(ocr_row, "confidence", None)), (int, float))
+                and not isinstance(value, bool)
+                else None
+            ),
             "match_confidence": (
                 min(max(float(value), 0.0), 1.0)
                 if isinstance((value := getattr(ocr_row, "match_confidence", None)), (int, float))

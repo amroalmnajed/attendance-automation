@@ -89,7 +89,9 @@ class _WS:
         self.calls = 0
 
     def col_values(self, col_idx):
-        return [""] * 100  # Empty column to allow reconciliation
+        if col_idx == 1:
+            return ["", "", "", "", "Ann"]
+        return [""] * 100  # Empty attendance column to allow reconciliation
 
     def batch_update(self, updates, value_input_option=None):
         self.calls += 1

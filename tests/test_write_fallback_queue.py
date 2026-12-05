@@ -389,6 +389,7 @@ def test_retry_mixed_batch_writes_safe_and_retains_conflicts(tmp_path, monkeypat
             sent.extend(updates)
 
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
 
@@ -423,6 +424,7 @@ def test_concurrent_retry_workers_cannot_process_same_item(tmp_path, monkeypatch
         def batch_update(self, updates, value_input_option=None):
             pass
 
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
