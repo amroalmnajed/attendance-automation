@@ -18,6 +18,7 @@ def _run(monkeypatch, cfg, tmp_path, marks, dry_run=False, session=3):
     monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(ws, course="demo_course"))
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(row_processor, "has_permission", lambda *args, **kwargs: True)
     return text_workflow.run_text(names=NAMES, marks=marks, course="demo_course", session_num=session, dry_run=dry_run,
                              config_path=str(cfg_path), review_store_dir=str(tmp_path / "rq"), resolved_by="test-actor")
 
