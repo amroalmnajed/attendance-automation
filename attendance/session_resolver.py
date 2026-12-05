@@ -102,6 +102,8 @@ class SheetSession:
         sheet_id: str,
         tab: str,
         gc: gspread.Client,
+        name_col: Optional[str] = None,
+        session_type: Optional[str] = None,
     ):
         self.course = course
         self.session_num = session_num
@@ -112,6 +114,8 @@ class SheetSession:
         self.allowed_types = allowed_types
         self.sheet_id = sheet_id
         self.tab = tab
+        self.name_col = name_col
+        self.session_type = session_type
         self._gc = gc
 
     def get_worksheet(self) -> gspread.Worksheet:
@@ -299,7 +303,10 @@ def _resolve_uncached(
             )
 
     # ── Read roster ───────────────────────────────────────────────────────────
-    name_col_idx = col_letter_to_index(course_cfg.get("name_col", "A")) - 1  # 0-based
+    name_col = str(course_cfg.get("name_col", "A")).strip().upper()
+    if not name_col:
+        raise ValueError(f"Course {course_key} has no configured name_col")
+    name_col_idx = col_letter_to_index(name_col) - 1  # 0-based
     roster: list[tuple[str, int]] = []
 
     for row_idx in range(first_student_row - 1, len(all_values)):  # 0-based
@@ -324,8 +331,9 @@ def _resolve_uncached(
 
     log.info("roster_loaded", extra={"course": course_key, "student_count": len(roster)})
 
-    # ── Read live attendance dropdown values ───────────────────────────────────
-    # We use the config values and cross-check against what the sheet reports
+    # ── Canonical attendance values ───────────────────────────────────────────
+    # The resolver reads course.allowed_values from YAML; it does not inspect
+    # live Google Sheets data-validation dropdown rules.
     cfg_allowed = course_cfg.get("allowed_values", ["Present", "Late", "Not complete", "Absent"])
 
     return SheetSession(
@@ -339,4 +347,6 @@ def _resolve_uncached(
         sheet_id=sheet_id,
         tab=tab,
         gc=gc,
+        name_col=name_col,
+        session_type=session_type,
     )
