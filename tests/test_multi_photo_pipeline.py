@@ -44,6 +44,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(row_processor, "resolve", lambda **_k: fake_session(ws, course="g10"))
     monkeypatch.setattr(image_workflow, "prepare", lambda b, **_k: b)
     monkeypatch.setattr(writer, "audit_write", lambda **_k: None)
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
 
     photos = []
     for n, content in enumerate([b"photo-one", b"photo-two", b"photo-three"], start=1):
@@ -56,7 +57,7 @@ def env(monkeypatch, tmp_path):
 def go(env, monkeypatch, provider, paths):
     monkeypatch.setattr(image_workflow, "build_provider", lambda _cfg: provider)
     return image_workflow.run_multi(image_paths=paths, course="g10", session_num=3, dry_run=False,
-                              config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"))
+                              config_path=env.cfg_path, review_store_dir=str(env.tmp / "rq"), resolved_by="test-actor")
 
 
 def test_rows_from_all_photos_are_written_in_one_upload(env, monkeypatch):
