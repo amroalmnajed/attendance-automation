@@ -35,3 +35,17 @@ def test_database_lookup_failure_does_not_fall_back_to_config_grant(monkeypatch)
     monkeypatch.setattr(roles, "_get_course_id_from_key", fail)
     cfg = _cfg({"alice": ["g10"]})
     assert roles.has_permission("alice", "edit_attendance", cfg, course="g10") is False
+
+
+def test_local_cli_username_requires_explicit_rbac_mapping():
+    cfg = {
+        "attendance": {
+            "rbac": {
+                "default_role": roles.VIEWER,
+                "local_users": {"operator-account": roles.ADMIN},
+            }
+        }
+    }
+    assert roles.role_of("operator-account", cfg) == roles.ADMIN
+    assert roles.role_of("unknown-account", cfg) == roles.VIEWER
+    assert roles.role_of(None, cfg) is None
