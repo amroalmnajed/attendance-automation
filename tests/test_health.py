@@ -230,8 +230,9 @@ class _Session:
 def test_sheets_write_failure_is_recorded_and_still_raises(cfg, sent, monkeypatch):
     monkeypatch.setattr(writer, "audit_write", lambda **kw: None)
     with pytest.raises(Exception):
+        monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
         batch_write(_Session(), [WriteCell("Ann", 5, "E", None, "Present")], upload_id="u1",
-                    dry_run=False, retry_cfg={"max_attempts": 1})
+                    dry_run=False, retry_cfg={"max_attempts": 1}, resolved_by="test-actor")
     assert len(state(cfg)["events"]["sheets_write_error"]) == 1
 
 
