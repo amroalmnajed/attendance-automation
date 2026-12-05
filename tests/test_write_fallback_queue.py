@@ -252,7 +252,7 @@ def test_reordered_roster_row_refuses_write(tmp_path, monkeypatch):
 
     result = batch_write(
         _Session(), [_cell("Alice", 5, "B", None, "Present")],
-        upload_id="u_reordered", dry_run=False,
+        upload_id="u_reordered", dry_run=False, resolved_by="test-actor",
         retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert result.written == []
