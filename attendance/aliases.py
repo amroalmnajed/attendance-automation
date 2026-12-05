@@ -76,7 +76,6 @@ class AliasStore:
         if not key or not roster_name or roster_name == "IGNORED":
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        targets = [self._path, self._decision_path] if decision_id else [self._path]
         # Lock ordering is stable across all writes to avoid deadlocks.
         with file_lock(self._path):
             decisions = self._load_decisions() if decision_id else {}
