@@ -52,3 +52,46 @@ def test_ocr_correction_engine_applies_high_confidence_corrections(tmp_path: Pat
         assert len(top) == 1 and top[0]["raw_text"] == "Ahmmed"
     finally:
         _restore_db(*saved)
+
+
+def test_undo_decrements_only_the_correction_vote_from_its_decision(tmp_path: Path) -> None:
+    saved = _with_isolated_db(tmp_path, create=True)
+    try:
+        engine = OCRCorrectionEngine(
+            min_confidence=0.3,
+            min_frequency=3,
+            cache_corrections=False,
+            provenance_path=str(tmp_path / "correction-decisions.json"),
+        )
+        for decision_id in ("u:item-1", "u:item-2", "u:item-3"):
+            engine.record_correction("Ahmmed", "Ahmed", decision_id=decision_id)
+        assert engine.get_correction("Ahmmed") == "Ahmed"
+        assert engine.revoke_decision("u:item-1") is True
+        assert engine.get_correction("Ahmmed") is None
+        assert engine.apply_corrections("Ahmmed Ali") == "Ahmmed Ali"
+
+        session = db.SessionLocal()
+        try:
+            correction = session.query(db.OcrCorrection).filter(
+                db.OcrCorrection.raw_text == "Ahmmed",
+                db.OcrCorrection.corrected_text == "Ahmed",
+            ).one()
+            assert correction.frequency == 2
+            assert correction.is_active is True
+        finally:
+            session.close()
+
+        assert engine.revoke_decision("u:item-2") is True
+        assert engine.revoke_decision("u:item-3") is True
+        session = db.SessionLocal()
+        try:
+            correction = session.query(db.OcrCorrection).filter(
+                db.OcrCorrection.raw_text == "Ahmmed",
+                db.OcrCorrection.corrected_text == "Ahmed",
+            ).one()
+            assert correction.frequency == 0
+            assert correction.is_active is False
+        finally:
+            session.close()
+    finally:
+        _restore_db(*saved)
