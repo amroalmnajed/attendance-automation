@@ -42,6 +42,27 @@ def test_conflicting_votes_need_majority():
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+def test_undo_revokes_only_the_vote_from_its_decision(tmp_path):
+    path = tmp_path / "learned_aliases.json"
+    store = AliasStore(str(path), min_confirmations=1)
+    store.learn("g10", "Paper Ahmed", "Ahmed Ali", decision_id="upload-1:item-1")
+    store.learn("g10", "Paper Ahmed", "Ahmed Ali", decision_id="upload-1:item-2")
+    assert store.lookup("g10", "Paper Ahmed") == "Ahmed Ali"
+    assert store.revoke_decision("upload-1:item-1") is True
+    # One independent human confirmation remains active.
+    assert store.lookup("g10", "Paper Ahmed") == "Ahmed Ali"
+    assert store.revoke_decision("upload-1:item-2") is True
+    assert store.lookup("g10", "Paper Ahmed") is None
+
+
+def test_undo_does_not_touch_legacy_alias_without_provenance(tmp_path):
+    path = tmp_path / "learned_aliases.json"
+    path.write_text('{"g10":{"paperahmed":{"Ahmed Ali":1}}}', encoding="utf-8")
+    store = AliasStore(str(path), min_confirmations=1)
+    assert store.revoke_decision("old-upload:old-item") is False
+    assert store.lookup("g10", "Paper Ahmed") == "Ahmed Ali"
+
+
 def test_min_confirmations():
     d = tempfile.mkdtemp()
     try:
