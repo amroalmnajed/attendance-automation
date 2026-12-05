@@ -200,7 +200,7 @@ class WriteRetryConfig(BaseConfigModel):
 class WriteConfig(BaseConfigModel):
     session_check: Optional[str] = "strict"
     overwrite: Optional[str] = "refuse"
-    values_source: Optional[str] = "sheet"
+    values_source: Optional[str] = "config"
     retry: Optional[WriteRetryConfig] = None
 
 
