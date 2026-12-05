@@ -208,7 +208,7 @@ attendance:
   write:
     session_check: strict           # strict: SESSION_MISMATCH blocks the whole upload
     overwrite: refuse               # refuse | force (force only via --force CLI flag)
-    values_source: sheet            # read dropdowns live; config values only for comparison
+    values_source: config           # use attendance.courses.<course>.allowed_values from this file
     two_phase: false                # Enable two-phase commit (SQLite staging → Sheets → confirm)
     retry:
       max_attempts: 6
