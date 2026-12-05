@@ -743,7 +743,7 @@ def _resolve_item_action(
     from webapp.auth import require_write_access
     if not require_write_access(dry_run=dry_run, course=item.get("course")):
         return
-    with st.spinner("Resolving…")
+    with st.spinner("Resolving…"):
         try:
             from webapp.auth import get_authenticated_actor
             actor = get_authenticated_actor()
