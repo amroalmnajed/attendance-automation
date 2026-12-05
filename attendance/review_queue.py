@@ -458,7 +458,10 @@ class ReviewQueue:
              "sheet_row": getattr(c, "sheet_row", 0),
              "col": getattr(c, "col", ""),
              "old_value": getattr(c, "old_value", None),
-             "new_value": getattr(c, "new_value", "")}
+             "new_value": getattr(c, "new_value", ""),
+             "name_col": getattr(c, "name_col", None), "session_num": getattr(c, "session_num", None),
+             "session_type": getattr(c, "session_type", None), "session_col": getattr(c, "session_col", None),
+             "type_col": getattr(c, "type_col", None), "resolved_by": getattr(c, "resolved_by", None)}
             if not isinstance(c, dict) else c
             for c in cells
         ]
@@ -488,7 +491,10 @@ class ReviewQueue:
         cell_dicts = [
             {"roster_name": getattr(c, "roster_name", ""), "sheet_row": getattr(c, "sheet_row", 0),
              "col": getattr(c, "col", ""), "old_value": getattr(c, "old_value", None),
-             "new_value": getattr(c, "new_value", "")}
+             "new_value": getattr(c, "new_value", ""),
+             "name_col": getattr(c, "name_col", None), "session_num": getattr(c, "session_num", None),
+             "session_type": getattr(c, "session_type", None), "session_col": getattr(c, "session_col", None),
+             "type_col": getattr(c, "type_col", None), "resolved_by": getattr(c, "resolved_by", None)}
             if not isinstance(c, dict) else c
             for c in cells
         ]
