@@ -232,8 +232,18 @@ def role_of(uid: Optional[Any], cfg: Optional[dict], env: Optional[dict] = None)
     if db_role:
         return db_role
 
-    # Check webapp_users from config (supports string usernames, case-insensitive)
+    # Explicit local OS principals are used by the interactive CLI. They are
+    # trusted only after the operator maps the exact OS account to a role.
     rbac_cfg = ((cfg or {}).get("attendance") or {}).get("rbac", {})
+    if isinstance(rbac_cfg, dict):
+        local_users = rbac_cfg.get("local_users", {})
+        if isinstance(local_users, dict):
+            uid_str = str(uid).strip().casefold()
+            for local_user, local_role in local_users.items():
+                if str(local_user).strip().casefold() == uid_str:
+                    return local_role
+
+    # Trusted identity-provider principals may be mapped separately for WebApp use.
     if isinstance(rbac_cfg, dict):
         webapp_users = rbac_cfg.get("webapp_users", {})
         if isinstance(webapp_users, dict):
