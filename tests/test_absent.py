@@ -55,6 +55,7 @@ def fake_session(ws, course="demo_course", roster=None, allowed=None):
 @pytest.fixture(autouse=True)
 def _allow_test_actor(monkeypatch):
     monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(row_processor, "has_permission", lambda *args, **kwargs: True)
 
 
 @pytest.fixture
