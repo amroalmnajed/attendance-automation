@@ -122,6 +122,15 @@ def test_schema_400_on_plain_config_is_not_looped(monkeypatch):
     assert len(m.configs) == 2
 
 
+def test_low_handwriting_confidence_is_not_overwritten_by_high_identity_confidence():
+    raw = ('[{"raw_name":"Sara","status_mark":null,"confidence":0.21,"row_index":2,'
+           '"matched_roster_name":"Sara Mohamed","match_confidence":0.99}]')
+    row = ocr._parse_gemini_response(raw)[0]
+    assert row.confidence == pytest.approx(0.21)
+    assert row.match_confidence == pytest.approx(0.99)
+    assert row.matched_roster_name == "Sara Mohamed"
+
+
 def test_structured_reply_with_nulls_parses_and_fenced_reply_still_works():
     raw = ('[{"raw_name": "Ann", "status_mark": null, "confidence": 0.9, "row_index": 1, '
            '"bounding_box": null, "matched_roster_name": null, "match_confidence": null}]')
