@@ -59,6 +59,28 @@ def _get_course_id(course_key: str) -> int | None:
         return None
 
 
+def _bulk_attendance_options(items: list[dict], cfg: dict) -> list[str]:
+    """Return attendance values configured for every selected review course."""
+    courses = cfg.get("attendance", {}).get("courses", {})
+    common: set[str] | None = None
+    for item in items:
+        course_cfg = courses.get(str(item.get("course", "")).lower(), {})
+        values = course_cfg.get("allowed_values") if isinstance(course_cfg, dict) else None
+        if not isinstance(values, list) or not values:
+            return []
+        configured = {str(value).strip() for value in values if str(value).strip()}
+        common = configured if common is None else common.intersection(configured)
+    if not common or not items:
+        return []
+    first_cfg = courses.get(str(items[0].get("course", "")).lower(), {})
+    return [str(value).strip() for value in first_cfg.get("allowed_values", []) if str(value).strip() in common]
+
+
+def _build_resolution_decision(chosen_row: int, attendance_value: str) -> dict:
+    """Build the same selected mark + student decision for every selection route."""
+    return {"chosen_row": int(chosen_row), "attendance_value": str(attendance_value)}
+
+
 def _export_selected_items(selected_items: list[dict], format: str = "csv") -> str:
     """Export selected review items to CSV or JSON format.
 
@@ -231,9 +253,15 @@ def _page_review() -> None:
         # Bulk resolve options
         st.subheader("Bulk Resolve")
         bulk_roster_row = st.number_input("Roster row (0 for absent)", min_value=0, value=0, key="bulk_roster_row")
-        bulk_attendance = st.selectbox("Attendance value", ["Present", "Absent", "Late", "Excused"], key="bulk_attendance")
+        bulk_values = _bulk_attendance_options(pending_items, cfg)
+        bulk_attendance = st.selectbox("Attendance value", bulk_values, key="bulk_attendance") if bulk_values else None
+        if not bulk_values:
+            st.warning("Bulk resolution is disabled: no common configured attendance value exists for these items.")
 
         if st.button("Apply bulk resolution", key="bulk_resolve"):
+            if not bulk_attendance:
+                st.error("Select a configured attendance value before resolving.")
+                return
             selected_count = 0
             for item in pending_items:
                 item_id = item.get("item_id", "")
@@ -574,17 +602,30 @@ def _render_review_item(
     # Resolution buttons
     st.subheader("Resolve this item")
 
-    # Get user name from session state for audit trail
+    # The login display name is UI-only; the action obtains its actor from auth.
     resolved_by = st.session_state.get("user_name", "webapp-user")
 
-    # Inline editing: Choose attendance value
-    attendance_options = ["Present", "Absent", "Late", "Excused"]
+    # Resolve this exact session so choices match its configured attendance vocabulary.
+    try:
+        attendance_session = session_resolve(
+            course_key=item.get("course"),
+            session_num=item.get("session"),
+            session_type=item.get("session_type"),
+            cfg=cfg,
+        )
+        attendance_options = list(attendance_session.allowed_attendance or [])
+    except Exception as exc:
+        st.error(f"Could not load allowed attendance values for this session: {exc}")
+        return
+    if not attendance_options:
+        st.error("No configured attendance values are available for this session.")
+        return
     attendance_choice = st.selectbox(
         "Attendance value",
         attendance_options,
         index=0,
         key=f"attendance_choice_{item_id}",
-        help="Select the attendance value to write to the sheet"
+        help="Select a configured attendance value for this session"
     )
 
     # Render candidate buttons from format_review_card
@@ -675,7 +716,7 @@ def _render_review_item(
                 if matches:
                     for roster_name, roster_row in matches:
                         if st.button(roster_name, key=f"search_result_{item_id}_{roster_row}"):
-                            _resolve_item_action(item, upload_id, item_id, queue, cfg, dry_run, resolved_by, chosen_row=roster_row, attendance_value="Present")
+                            _resolve_item_action(item, upload_id, item_id, queue, cfg, dry_run, resolved_by, chosen_row=roster_row, attendance_value=attendance_choice)
                 else:
                     st.warning("No students found matching that name.")
             except Exception as e:
@@ -699,21 +740,26 @@ def _resolve_item_action(
     attendance_value: str,
 ) -> None:
     """Execute the resolution using resolver_ops.resolve_item."""
-    with st.spinner("Resolving…"):
+    from webapp.auth import require_write_access
+    if not require_write_access(dry_run=dry_run, course=item.get("course")):
+        return
+    with st.spinner("Resolving…")
         try:
-            # Get corrected OCR text from session state if available
+            from webapp.auth import get_authenticated_actor
+            actor = get_authenticated_actor()
+            decision = _build_resolution_decision(chosen_row, attendance_value)
             corrected_raw_name = st.session_state.get(f"corrected_name_{item_id}")
             result = resolve_item(
                 upload_id=upload_id,
                 item_id=item_id,
-                chosen_row=chosen_row,
                 queue=queue,
                 writer=writer,
                 cfg=cfg,
                 dry_run=dry_run,
-                attendance_value=attendance_value,
+                **decision,
                 corrected_raw_name=corrected_raw_name,
-                resolved_by=resolved_by,
+                resolved_by=actor or "webapp-preview",
+                user_id=actor,
             )
 
             if result.success:
