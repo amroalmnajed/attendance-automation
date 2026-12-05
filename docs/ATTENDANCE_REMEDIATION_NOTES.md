@@ -6,6 +6,8 @@ The current WebApp login uses a shared password and a freely entered display nam
 
 A future authentication integration must set this value server-side from a verified identity-provider subject. It must not copy a freely entered name or trust a browser-provided role. That principal must map to an active RBAC user, with course permissions assigned explicitly. No identity provider or paid service has been added. Until this integration exists, WebApp upload, Paste Names, Zoom, Review resolution, revert, and absent-offer write actions remain read-only for real writes.
 
+The shared writer also rejects every non-dry-run call without an actor and a course-level permission check. The interactive CLI supplies the local OS account returned by `getpass.getuser()`; configure that exact account under `attendance.rbac.local_users` with an appropriate role, and use `user_assignments` or database course grants for editor access. The example mapping is deliberately empty by default. The CLI identity does not override the WebApp's trusted-identity requirement.
+
 ## Attendance values source
 
 `attendance.write.values_source` is `config`, not `sheet`. The current resolver returns `attendance.courses.<course>.allowed_values` from YAML; it does not read Google Sheets data-validation dropdowns. Review uses the resolved session's configured value list. This is a code/config verification only, not a claim that live Sheets dropdowns were inspected.
