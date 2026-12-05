@@ -375,6 +375,10 @@ def _execute_zoom_run(
         elif stage == STAGE_SAVING:
             st.toast("✍️ Saving to the sheet…", icon="✍️")
 
+    from webapp.auth import get_authenticated_actor, require_write_access
+    if not require_write_access(dry_run=bool(req.get("dry_run", False)), course=req.get("course_key")):
+        return
+    actor = get_authenticated_actor()
     effective_session_type = explicit_session_type or req.get("session_type") or None
 
     with st.spinner("Processing Zoom data…"):
@@ -388,6 +392,7 @@ def _execute_zoom_run(
                 config_path=CONFIG_PATH,
                 manual_start_time=manual_start_time,
                 progress=progress,
+                resolved_by=actor,
             )
 
             if summary.teacher_not_found and not manual_start_time:
