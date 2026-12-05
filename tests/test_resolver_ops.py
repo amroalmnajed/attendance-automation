@@ -207,7 +207,9 @@ def test_resolve_item_success_flow(tmp_dir):
     assert res.error is None
 
     # Check alias learned
-    mock_alias.learn.assert_called_once_with("demo_course", "Paper Raw", "Candidate One")
+    mock_alias.learn.assert_called_once_with(
+        "demo_course", "Paper Raw", "Candidate One", decision_id=f"{upload_id}:{item_id}"
+    )
 
     # Check item is resolved in queue
     item = rq.get(upload_id, item_id)
