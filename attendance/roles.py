@@ -133,8 +133,12 @@ def _get_db_role(uid: Optional[Any]) -> Optional[str]:
                 return role
         finally:
             session.close()
-    except Exception:
-        pass  # On any error, fall back to config-based lookups
+    except Exception as exc:
+        log.error(
+            "role_lookup_failed",
+            extra={"user_type": type(uid).__name__, "error_type": type(exc).__name__},
+        )
+        raise
 
     return None
 
@@ -227,10 +231,19 @@ def role_of(uid: Optional[Any], cfg: Optional[dict], env: Optional[dict] = None)
     if uid is None:
         return None
 
-    # Check database first
-    db_role = _get_db_role(uid)
-    if db_role:
-        return db_role
+    # Check database first. On lookup failure, exact configured principal
+    # mappings below remain usable, but default_role must not broaden access.
+    db_lookup_failed = False
+    try:
+        db_role = _get_db_role(uid)
+        if db_role:
+            return db_role
+    except Exception as exc:
+        db_lookup_failed = True
+        log.error(
+            "role_lookup_failed_using_explicit_config_only",
+            extra={"user_type": type(uid).__name__, "error_type": type(exc).__name__},
+        )
 
     # Explicit local OS principals are used by the interactive CLI. They are
     # trusted only after the operator maps the exact OS account to a role.
@@ -265,6 +278,10 @@ def role_of(uid: Optional[Any], cfg: Optional[dict], env: Optional[dict] = None)
             return AUTHORIZED
     except (ValueError, TypeError):
         pass
+
+    # A DB outage is not evidence that the configured default role is safe.
+    if db_lookup_failed:
+        return None
 
     # If no specific role found, use default_role from config
     default_role = _get_default_role(cfg)
