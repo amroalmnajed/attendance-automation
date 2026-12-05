@@ -15,11 +15,22 @@ from attendance.review_queue import ReviewQueue
 from attendance.writer import WriteCell, batch_write, enqueue_failed_write, retry_pending_writes
 
 
+def _cell(*args, **kwargs):
+    cell = WriteCell(*args, **kwargs)
+    cell.name_col = "A"
+    cell.session_num = 10
+    cell.session_type = None
+    cell.session_col = cell.col
+    cell.type_col = None
+    cell.resolved_by = "test-actor"
+    return cell
+
+
 def test_enqueue_and_list_pending_writes(tmp_path):
     store_dir = str(tmp_path / "rq")
     cells = [
-        WriteCell(roster_name="Alice", sheet_row=5, col="D", old_value=None, new_value="Present"),
-        WriteCell(roster_name="Bob", sheet_row=6, col="D", old_value=None, new_value="Late"),
+        _cell(roster_name="Alice", sheet_row=5, col="D", old_value=None, new_value="Present"),
+        _cell(roster_name="Bob", sheet_row=6, col="D", old_value=None, new_value="Late"),
     ]
     write_id = enqueue_failed_write(
         upload_id="u123",
@@ -89,8 +100,8 @@ def test_batch_write_failure_enqueues_to_sqlite(tmp_path, monkeypatch):
     store_dir = str(tmp_path / "rq")
 
     class _FailingWS:
-        def col_values(self, _index):
-            return []
+        def col_values(self, index):
+            return [""] * 9 + ["Eve"] if index == 1 else [""] * 9
 
         def batch_update(self, updates, value_input_option=None):
             raise RuntimeError("Google Sheets API 500 Internal Error")
@@ -99,12 +110,17 @@ def test_batch_write_failure_enqueues_to_sqlite(tmp_path, monkeypatch):
         course = "g9"
         sheet_id = "sheet_g9"
         tab = "Tab9"
+        name_col = "A"
+        session_num = 10
+        session_type = None
+        session_col = "B"
+        type_col = None
 
         def get_worksheet(self):
             return _FailingWS()
 
     cells = [
-        WriteCell(roster_name="Eve", sheet_row=10, col="B", old_value=None, new_value="Present"),
+        _cell(roster_name="Eve", sheet_row=10, col="B", old_value=None, new_value="Present"),
     ]
 
     with pytest.raises(RuntimeError, match="500 Internal Error"):
@@ -129,7 +145,7 @@ def test_batch_write_failure_enqueues_to_sqlite(tmp_path, monkeypatch):
 def test_retry_pending_writes_recovers(tmp_path, monkeypatch):
     store_dir = str(tmp_path / "rq")
     cells = [
-        WriteCell(roster_name="Frank", sheet_row=7, col="C", old_value=None, new_value="Present"),
+        _cell(roster_name="Frank", sheet_row=7, col="C", old_value=None, new_value="Present"),
     ]
     enqueue_failed_write(
         upload_id="u_rec",
@@ -143,12 +159,15 @@ def test_retry_pending_writes_recovers(tmp_path, monkeypatch):
     updates_sent = []
 
     class _MockWS:
-        def col_values(self, _index):
-            return []
+        def col_values(self, index):
+            if index == 1:
+                return [""] * 6 + ["Frank"]
+            return [""] * 7
 
         def batch_update(self, updates, value_input_option=None):
             updates_sent.extend(updates)
 
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda gc, sid, tab, retry_kw: _MockWS())
 
@@ -167,7 +186,9 @@ def test_normal_write_refuses_toctou_conflict(tmp_path):
     sent = []
 
     class _WS:
-        def col_values(self, _index):
+        def col_values(self, index):
+            if index == 1:
+                return [""] * 4 + ["Alice"]
             return [""] * 4 + ["Late"]
 
         def batch_update(self, updates, value_input_option=None):
@@ -175,12 +196,17 @@ def test_normal_write_refuses_toctou_conflict(tmp_path):
 
     class _Session:
         course, sheet_id, tab = "g9", "sheet", "Tab"
+        name_col = "A"
+        session_num = 10
+        session_type = None
+        session_col = "B"
+        type_col = None
 
         def get_worksheet(self):
             return _WS()
 
     result = batch_write(
-        _Session(), [WriteCell("Alice", 5, "B", None, "Present")],
+        _Session(), [_cell("Alice", 5, "B", None, "Present")],
         upload_id="u_conflict", dry_run=False, retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert result.written == []
@@ -199,7 +225,9 @@ def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path):
     sent = []
 
     class _WS:
-        def col_values(self, _index):
+        def col_values(self, index):
+            if index == 1:
+                return [""] * 4 + ["Alice"]
             return [""] * 4 + ["Present"]
 
         def batch_update(self, updates, value_input_option=None):
@@ -207,12 +235,17 @@ def test_normal_write_skips_when_other_actor_already_applied_value(tmp_path):
 
     class _Session:
         course, sheet_id, tab = "g9", "sheet", "Tab"
+        name_col = "A"
+        session_num = 10
+        session_type = None
+        session_col = "B"
+        type_col = None
 
         def get_worksheet(self):
             return _WS()
 
     result = batch_write(
-        _Session(), [WriteCell("Alice", 5, "B", None, "Present")],
+        _Session(), [_cell("Alice", 5, "B", None, "Present")],
         upload_id="u_done", dry_run=False, retry_cfg={"max_attempts": 1, "base_s": 0}, store_dir=str(tmp_path / "rq"),
     )
     assert result.written == []
@@ -224,16 +257,21 @@ def test_retry_refuses_changed_cell_and_claim_prevents_double_worker(tmp_path, m
     store_dir = str(tmp_path / "rq")
     enqueue_failed_write(
         upload_id="u_conflict", course="g9", sheet_id="sid", tab="Tab",
-        cells=[WriteCell("Alice", 2, "C", None, "Present")], store_dir=store_dir,
+        cells=[_cell("Alice", 2, "C", None, "Present")], store_dir=store_dir,
     )
 
     class _WS:
-        def col_values(self, _index):
+        def col_values(self, index):
+            if index == 1:
+                return ["", "Alice"]
             return ["", "Late"]
 
         def batch_update(self, *_args, **_kwargs):
             pytest.fail("conflicted retry must not write")
 
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr(writer, "has_permission", lambda *args, **kwargs: True)
     monkeypatch.setattr(writer, "_get_client", lambda retry_kw: None)
     monkeypatch.setattr(writer, "_open_worksheet", lambda *_args: _WS())
     assert retry_pending_writes(store_dir=store_dir) == 1
@@ -247,10 +285,10 @@ def test_mixed_batch_writes_safe_cells_and_retains_conflicts(tmp_path):
     sent = []
 
     class _WS:
-        def col_values(self, _index):
-            # Row 5: already has "Present" (already-applied)
-            # Row 6: empty (safe)
-            # Row 7: has "Late" (conflict)
+        def col_values(self, index):
+            if index == 1:
+                return [""] * 4 + ["Alice", "Bob", "Charlie"]
+            # Row 5: already has "Present"; row 6 empty; row 7 has "Late"
             return [""] * 4 + ["Present", "", "Late"]
 
         def batch_update(self, updates, value_input_option=None):
@@ -258,14 +296,19 @@ def test_mixed_batch_writes_safe_cells_and_retains_conflicts(tmp_path):
 
     class _Session:
         course, sheet_id, tab = "g9", "sheet", "Tab"
+        name_col = "A"
+        session_num = 10
+        session_type = None
+        session_col = "B"
+        type_col = None
 
         def get_worksheet(self):
             return _WS()
 
     cells = [
-        WriteCell("Alice", 5, "B", None, "Present"),  # already-applied
-        WriteCell("Bob", 6, "B", None, "Present"),    # safe
-        WriteCell("Charlie", 7, "B", None, "Present"), # conflict
+        _cell("Alice", 5, "B", None, "Present"),  # already-applied
+        _cell("Bob", 6, "B", None, "Present"),    # safe
+        _cell("Charlie", 7, "B", None, "Present"), # conflict
     ]
 
     result = batch_write(
@@ -290,9 +333,9 @@ def test_retry_mixed_batch_writes_safe_and_retains_conflicts(tmp_path, monkeypat
     """A retry batch with safe and conflicting cells writes only safe cells and queues conflicts."""
     store_dir = str(tmp_path / "rq")
     cells = [
-        WriteCell("Diana", 2, "C", None, "Present"),   # safe
-        WriteCell("Eve", 3, "C", None, "Present"),     # already-applied
-        WriteCell("Frank", 4, "C", None, "Present"),   # conflict
+        _cell("Diana", 2, "C", None, "Present"),   # safe
+        _cell("Eve", 3, "C", None, "Present"),     # already-applied
+        _cell("Frank", 4, "C", None, "Present"),   # conflict
     ]
     enqueue_failed_write(
         upload_id="u_retry_mixed", course="g9", sheet_id="sid", tab="Tab",
@@ -302,11 +345,9 @@ def test_retry_mixed_batch_writes_safe_and_retains_conflicts(tmp_path, monkeypat
     sent = []
 
     class _WS:
-        def col_values(self, _index):
-            # Row 1: header (ignored)
-            # Row 2: empty (safe)
-            # Row 3: already has "Present" (already-applied)
-            # Row 4: has "Late" (conflict)
+        def col_values(self, index):
+            if index == 1:
+                return ["header", "Diana", "Eve", "Frank"]
             return ["header", "", "Present", "Late"]
 
         def batch_update(self, updates, value_input_option=None):
@@ -335,13 +376,13 @@ def test_concurrent_retry_workers_cannot_process_same_item(tmp_path, monkeypatch
     for i in range(3):
         enqueue_failed_write(
             upload_id=f"u_{i}", course="g9", sheet_id="sid", tab="Tab",
-            cells=[WriteCell(f"User{i}", 2, "C", None, "Present")],
+            cells=[_cell(f"User{i}", 2, "C", None, "Present")],
             store_dir=store_dir,
         )
 
     class _WS:
-        def col_values(self, _index):
-            return [""]
+        def col_values(self, index):
+            return ["", "User0"] if index == 1 else [""]
 
         def batch_update(self, updates, value_input_option=None):
             pass
@@ -459,7 +500,7 @@ def test_stale_write_claim_releases_and_allows_reclaim(tmp_path):
     # Enqueue a failed write
     enqueue_failed_write(
         upload_id="u_stale", course="g9", sheet_id="sid", tab="Tab",
-        cells=[WriteCell("Alice", 2, "C", None, "Present")], store_dir=store_dir,
+        cells=[_cell("Alice", 2, "C", None, "Present")], store_dir=store_dir,
     )
 
     # Claim it (simulating a worker starting)
