@@ -54,7 +54,7 @@ def test_accepted_ocr_row_with_empty_mark_still_becomes_present():
         course="g10",
         session_num=10,
         session_type="Online",
-        min_confidence=0.75,
+        min_conf=0.75,
         upload_id="upload-blank-mark",
         image_path="fixture.jpg",
         review_queue=None,

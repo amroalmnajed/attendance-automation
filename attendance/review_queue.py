@@ -536,7 +536,7 @@ class ReviewQueue:
             "raw_mark": raw_mark,
             "session_type": session_type,
             "ocr_confidence": ocr_row.confidence,
-            "match_confidence": ocr_row.match_confidence,
+            "match_confidence": getattr(ocr_row, "match_confidence", None),
             "reason_code": reason_val,
             "top3": [
                 {

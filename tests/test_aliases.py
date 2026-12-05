@@ -1,7 +1,7 @@
 """tests/test_aliases.py — Learned alias store + matcher alias fast-path + mark canonicalisation."""
 from attendance.aliases import AliasStore
 from attendance.matcher import Matcher, MatchDecision, ReasonCode
-from attendance.normalizer import canonical_mark
+from attendance.normalizer import canonical_mark, normalize_for_matching
 
 ROSTER = [("Baraa Ahmed Salem", 5), ("Baraa Ahmed Nour", 6), ("Yassin Wael", 7)]
 
@@ -57,7 +57,8 @@ def test_undo_revokes_only_the_vote_from_its_decision(tmp_path):
 
 def test_undo_does_not_touch_legacy_alias_without_provenance(tmp_path):
     path = tmp_path / "learned_aliases.json"
-    path.write_text('{"g10":{"paperahmed":{"Ahmed Ali":1}}}', encoding="utf-8")
+    legacy_key = normalize_for_matching("Paper Ahmed")
+    path.write_text(json.dumps({"g10": {legacy_key: {"Ahmed Ali": 1}}}), encoding="utf-8")
     store = AliasStore(str(path), min_confirmations=1)
     assert store.revoke_decision("old-upload:old-item") is False
     assert store.lookup("g10", "Paper Ahmed") == "Ahmed Ali"

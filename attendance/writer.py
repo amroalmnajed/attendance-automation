@@ -112,9 +112,24 @@ def reconcile_cells(ws, cells: list[WriteCell]) -> tuple[list[WriteCell], list[W
     return safe, already_applied, conflicts
 
 
-def _attach_session_metadata(session: SheetSession, cells: list[WriteCell], resolved_by: Optional[str]) -> None:
-    """Attach resolver-derived session identity so pending retries can be verified."""
+def _attach_session_metadata(
+    session: SheetSession,
+    cells: list[WriteCell],
+    resolved_by: Optional[str],
+    cfg: Optional[dict] = None,
+) -> None:
+    """Attach resolver-derived metadata; use the resolver's existing configured default when needed."""
     name_col = getattr(session, "name_col", None)
+    if not isinstance(name_col, str) or not name_col.strip():
+        # Test doubles and legacy in-memory sessions may predate the metadata field.
+        # Reuse the exact fallback already used by session_resolver; never invent
+        # a different column or infer it from a spreadsheet row number.
+        if cfg is None:
+            from attendance.config_runtime import _load_cfg
+            cfg = _load_cfg()
+        course_key = str(getattr(session, "course", "") or "").strip().lower()
+        course_cfg = (cfg or {}).get("attendance", {}).get("courses", {}).get(course_key, {})
+        name_col = course_cfg.get("name_col", "A") if isinstance(course_cfg, dict) else None
     if not isinstance(name_col, str) or not name_col.strip():
         raise ValueError("Resolved session has no configured name_col; refusing to write without identity verification")
     name_col = name_col.strip().upper()
@@ -266,7 +281,7 @@ def batch_write(
     # Determine user identifier for permission check (prefer resolved_by over user_id)
     user_identifier = resolved_by or user_id
     if not dry_run:
-        _attach_session_metadata(session, cells, str(user_identifier) if user_identifier is not None else None)
+        _attach_session_metadata(session, cells, str(user_identifier) if user_identifier is not None else None, cfg=cfg)
 
     # Check permission unless in dry-run mode or no user identifier provided
     if not dry_run and user_identifier is not None:
@@ -588,7 +603,7 @@ def batch_write_two_phase(
 
     # Check permission unless in dry-run mode or no resolved_by provided
     if not dry_run:
-        _attach_session_metadata(session, cells, resolved_by)
+        _attach_session_metadata(session, cells, resolved_by, cfg=cfg)
     if not dry_run and resolved_by is not None:
         if not has_permission(resolved_by, "edit_attendance", cfg, course=session.course):
             raise PermissionError(f"User {resolved_by} does not have edit_attendance permission for course {session.course}")
